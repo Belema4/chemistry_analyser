@@ -141,6 +141,39 @@ LVGL widgets/demos this UI never uses (calendar, chart, keyboard,
 menu, table, tab view, …) to give the sketch more headroom, but the
 partition change above is still required.
 
+### `undefined reference to HWCDCSerial / IPAddress / Serial0 / ESP`
+
+```text
+undefined reference to `HWCDCSerial'
+undefined reference to `vtable for IPAddress'
+undefined reference to `IPAddress::IPAddress(unsigned long)'
+undefined reference to `Serial0'
+undefined reference to `ESP'
+```
+
+These are basic ESP32 core symbols every sketch needs (`Serial`,
+`WiFi` IP addresses, `ESP` chip info), so a healthy core build can never
+leave them undefined on any board setting. The cause is an incomplete
+cached core archive: files such as `cores/esp32/IPAddress.cpp`,
+`HWCDC.cpp`, `HardwareSerial.cpp`, and `Esp.cpp` are missing from
+`core.a` under `%LOCALAPPDATA%\arduino\cores\<hash>\`. This typically
+happens when a core rebuild (triggered by changing board settings such
+as partition scheme, flash size, or PSRAM) is interrupted or locked by
+antivirus part-way through. Fix:
+
+1. Close **all** Arduino IDE windows (the shared core cache is also
+   corrupted if two IDE instances compile at the same time).
+2. Open `%LOCALAPPDATA%\arduino\cores`, delete the `<hash>` folder
+   named in the linker errors (e.g. `ecaf5ca07509f95ae207fc54a94e7b40`),
+   and exclude `%LOCALAPPDATA%\arduino` from antivirus real-time
+   scanning so the rebuild isn't locked mid-write.
+3. Reopen the IDE and compile once. Arduino rebuilds `core.a` from
+   source for the current board settings.
+4. If the same symbols are still undefined after a clean core rebuild,
+   remove/reinstall the `esp32 by Espressif` core in Boards Manager
+   (the installed core sources themselves may be damaged), then delete
+   the `cores\<hash>` cache again before recompiling.
+
 ### `Multiple libraries were found for "SD.h"` (duplicate-library warning)
 
 This warning alone does not fail the build — the output shows which copy
