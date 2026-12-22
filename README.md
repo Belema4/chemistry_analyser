@@ -64,7 +64,18 @@ documented at the top of `chemistry_analyser.ino` (section 1, “PINS”).
 ## Building and flashing
 
 1. Install the ESP32 core for the Arduino IDE (or PlatformIO) and select
-   an ESP32-S3 target matching the Guition board.
+   an ESP32-S3 target matching the Guition board. For the
+   ESP32-4848S040C (16 MB flash / 8 MB PSRAM) use these **Tools** settings:
+   - Board: **ESP32S3 Dev Module**
+   - PSRAM: **OPI PSRAM**
+   - Flash Size: **16MB (128Mbit)**
+   - Partition Scheme: **16M Flash (3MB APP/9.9MB FATFS)** if listed,
+     otherwise **Huge APP (3MB No OTA/1FFS)**
+
+   The default 1.25 MB app partition is too small for this firmware
+   (LVGL + BLE + Wi-Fi/WebServer) — see “Sketch too big” below. These
+   settings must be chosen in the IDE; they cannot be applied from the
+   repo alone.
 2. Install the required libraries:
    - LVGL **v9.6.x** — place `lv_conf.h` next to the `lvgl` folder, or
      define `LV_CONF_INCLUDE_SIMPLE` and add this directory to the
@@ -108,6 +119,27 @@ error. Instead, force a clean rebuild:
 4. If the error returns on a clean cache, temporarily exclude
    `%LOCALAPPDATA%\arduino\sketches` from your antivirus real-time
    scanning and rebuild.
+
+### `Sketch too big` / `text section exceeds available space in board`
+
+```text
+Sketch uses 1722931 bytes (131%) of program storage space.
+Maximum is 1310720 bytes.
+```
+
+The code compiled and linked fine — it simply does not fit the
+currently selected partition. `1310720` bytes (1.25 MB) is the default
+app partition, while this firmware needs roughly 1.7 MB and the board
+has 16 MB of flash. Fix by choosing a larger app partition in the IDE
+(**Tools → Partition Scheme → 16M Flash (3MB APP/9.9MB FATFS)**, or
+**Huge APP (3MB No OTA/1FFS)** if that is what your board definition
+lists) together with **Flash Size: 16MB** and **PSRAM: OPI PSRAM** as
+described under “Building and flashing”, then compile/upload again.
+The first upload after changing the partition scheme also writes the
+new partition table. `lv_conf.h` additionally disables a number of
+LVGL widgets/demos this UI never uses (calendar, chart, keyboard,
+menu, table, tab view, …) to give the sketch more headroom, but the
+partition change above is still required.
 
 ### `Multiple libraries were found for "SD.h"` (duplicate-library warning)
 

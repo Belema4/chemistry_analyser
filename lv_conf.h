@@ -867,10 +867,10 @@
 #endif /*LV_USE_THEME_DEFAULT*/
 
 /** Minimal styling, a good starting point for a custom theme. */
-#define LV_USE_THEME_SIMPLE 1
+#define LV_USE_THEME_SIMPLE 0
 
 /** Styling for 1-bit displays such as e-paper and dot-matrix panels. */
-#define LV_USE_THEME_MONO 1
+#define LV_USE_THEME_MONO 0
 
 
 
@@ -1233,16 +1233,16 @@
 #define LV_USE_3DTEXTURE 0
 
 /** Animated image */
-#define LV_USE_ANIMIMG 1
+#define LV_USE_ANIMIMG 0
 
 /** Arc */
-#define LV_USE_ARC 1
+#define LV_USE_ARC 0
 
 /** Arc label */
-#define LV_USE_ARCLABEL 1
+#define LV_USE_ARCLABEL 0
 
 /** Bar */
-#define LV_USE_BAR 1
+#define LV_USE_BAR 0
 
 /** Generates Code 128 barcodes.
  *
@@ -1254,10 +1254,10 @@
 #define LV_USE_BUTTON 1
 
 /** Button matrix */
-#define LV_USE_BUTTONMATRIX 1
+#define LV_USE_BUTTONMATRIX 0
 
 /** Calendar */
-#define LV_USE_CALENDAR 1
+#define LV_USE_CALENDAR 0
 
 #if LV_USE_CALENDAR
 /** Week starts on Monday */
@@ -1335,19 +1335,19 @@
  *
  *  Enable: LV_USE_IMAGE
  */
-#define LV_USE_CANVAS 1
+#define LV_USE_CANVAS 0
 
 /** Chart */
-#define LV_USE_CHART 1
+#define LV_USE_CHART 0
 
 /** Checkbox */
-#define LV_USE_CHECKBOX 1
+#define LV_USE_CHECKBOX 0
 
 /** Dropdown
  *
  *  Enable: LV_USE_LABEL
  */
-#define LV_USE_DROPDOWN 1
+#define LV_USE_DROPDOWN 0
 
 /** Decodes images and plays videos with FFmpeg. It supports all major image
  *  formats, so do not enable other image decoders together with it.
@@ -1399,7 +1399,7 @@
 #define LV_USE_IMAGE 1
 
 /** Image button */
-#define LV_USE_IMAGEBUTTON 1
+#define LV_USE_IMAGEBUTTON 0
 
 /** Chinese input method that converts Pinyin typed on a keyboard widget
  *  into Chinese characters.
@@ -1429,7 +1429,7 @@
 #endif /*LV_USE_IME_PINYIN*/
 
 /** Keyboard */
-#define LV_USE_KEYBOARD 1
+#define LV_USE_KEYBOARD 0
 
 /** Label */
 #define LV_USE_LABEL 1
@@ -1449,10 +1449,10 @@
 #endif /*LV_USE_LABEL*/
 
 /** LED */
-#define LV_USE_LED 1
+#define LV_USE_LED 0
 
 /** Line */
-#define LV_USE_LINE 1
+#define LV_USE_LINE 0
 
 /** List */
 #define LV_USE_LIST 1
@@ -1467,13 +1467,13 @@
 #endif /*LV_USE_THORVG*/
 
 /** Menu */
-#define LV_USE_MENU 1
+#define LV_USE_MENU 0
 
 /** Message box
  *
  *  Enable: LV_USE_LABEL
  */
-#define LV_USE_MSGBOX 1
+#define LV_USE_MSGBOX 0
 
 /** QR code
  *
@@ -1488,16 +1488,16 @@
  *
  *  Enable: LV_USE_LABEL
  */
-#define LV_USE_ROLLER 1
+#define LV_USE_ROLLER 0
 
 /** Scale */
-#define LV_USE_SCALE 1
+#define LV_USE_SCALE 0
 
 /** Slider
  *
  *  Enable: LV_USE_BAR
  */
-#define LV_USE_SLIDER 1
+#define LV_USE_SLIDER 0
 
 /** Span */
 #define LV_USE_SPAN 1
@@ -1509,13 +1509,13 @@
 #endif /*LV_USE_SPAN*/
 
 /** Spinbox */
-#define LV_USE_SPINBOX 1
+#define LV_USE_SPINBOX 0
 
 /** Spinner */
-#define LV_USE_SPINNER 1
+#define LV_USE_SPINNER 0
 
 /** Switch */
-#define LV_USE_SWITCH 1
+#define LV_USE_SWITCH 0
 
 /** Text area
  *
@@ -1530,16 +1530,16 @@
 #endif /*LV_USE_TEXTAREA*/
 
 /** Table */
-#define LV_USE_TABLE 1
+#define LV_USE_TABLE 0
 
 /** Tabview */
-#define LV_USE_TABVIEW 1
+#define LV_USE_TABVIEW 0
 
 /** Tileview */
-#define LV_USE_TILEVIEW 1
+#define LV_USE_TILEVIEW 0
 
 /** Window */
-#define LV_USE_WIN 1
+#define LV_USE_WIN 0
 
 
 
@@ -2538,7 +2538,7 @@
  *============================================================================*/
 
 /** Build examples */
-#define LV_BUILD_EXAMPLES 1
+#define LV_BUILD_EXAMPLES 0
 
 
 
@@ -2547,7 +2547,7 @@
  *============================================================================*/
 
 /** Build demos */
-#define LV_BUILD_DEMOS 1
+#define LV_BUILD_DEMOS 0
 
 #if LV_BUILD_DEMOS
 /** Benchmark demo
