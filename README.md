@@ -74,6 +74,51 @@ documented at the top of `chemistry_analyser.ino` (section 1, “PINS”).
    - `ArduinoJson`
 3. Open `chemistry_analyser.ino` and upload to the board.
 
+## Troubleshooting
+
+### `file truncated` / `in archive is not an object` during linking (Windows)
+
+If compilation finishes compiling but fails while linking with messages
+such as:
+
+```text
+ar.exe: …\libraries\BLE\objs.a: error reading BLE2902.cpp.o: file truncated
+ar.exe: …\libraries\lvgl\widgets\property\objs.a: error reading lv_bar_properties.c.o: file truncated
+ld.exe: …\libraries\WebServer\middleware\objs.a: member …AuthenticationMiddleware.cpp.o in archive is not an object
+collect2.exe: error: ld returned 1 exit status
+```
+
+the sketch code is not at fault — Arduino's per-sketch build cache under
+`%LOCALAPPDATA%\arduino\sketches\<hash>\` contains incomplete object/archive
+files, usually because a previous compile was interrupted, two
+compiles/uploads ran at the same time, disk space ran out mid-build, or
+antivirus locked a `.o`/`.a` file while it was being written. Do **not**
+edit the (healthy) `BLE2902.cpp`, LVGL, or WebServer sources named in the
+error. Instead, force a clean rebuild:
+
+1. Close the Arduino IDE completely.
+2. In File Explorer, open `%LOCALAPPDATA%\arduino\sketches` (type it into
+   the address bar or press `Win+R` and enter it) and delete the sketch
+   folder named in the error path — e.g.
+   `104D3972C2B2CFBAA664FDEA12A27C56`. Deleting the whole `sketches`
+   folder also works; the first compile afterwards is just slower.
+3. Reopen the Arduino IDE and compile **once**, letting it finish without
+   starting a second verify/upload in parallel. Check that the drive has
+   several GB free.
+4. If the error returns on a clean cache, temporarily exclude
+   `%LOCALAPPDATA%\arduino\sketches` from your antivirus real-time
+   scanning and rebuild.
+
+### `Multiple libraries were found for "SD.h"` (duplicate-library warning)
+
+This warning alone does not fail the build — the output shows which copy
+was used (the ESP32 core's `SD` library is the correct one). It appears
+because a second folder containing `SD.h` (e.g. a personal
+`SD_unused_backup` folder) sits inside an Arduino `libraries` directory.
+To silence it and avoid ever picking the wrong copy, move or rename that
+backup folder **outside** every `libraries` folder (e.g. onto the
+Desktop) rather than merely renaming it in place.
+
 ## Enclosure
 
 `models/model.scad` is the parametric OpenSCAD model for the printed
