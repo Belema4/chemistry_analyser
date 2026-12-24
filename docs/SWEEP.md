@@ -768,19 +768,131 @@ disabling widgets this UI uses.
 
 ## Sweep 8 — Device API compatibility (HANDOFF §4; verify-first)
 
-Join the `Belema Chemistry Analyzer` AP, then record raw request/response for
-each endpoint (browser or `curl`). Current code already sends HTTP 200 for
-all four — this sweep proves it on the device; the HANDOFF “202” break was in
-the unshipped upgraded zip.
+**Status: [NOT RUN — deferred to device, see `docs/DEVICE-TODO.md` D-S8].**
 
-| ID | Task | Expected | Who |
-| --- | --- | --- | --- |
-| S8-1 | `GET /status` | 200 JSON with `device`, `status: ready`, `blank`, `sd_card`, `touch`, `assay`, `patient_id` | Owner |
-| S8-2 | `GET /setBlank` | **200** `{"success":true}` (not 202) | Owner |
-| S8-3 | `GET /calculate?wavelength=515` | 200 JSON with numeric `absorbance`, `wavelength`, `blank_set` | Owner |
-| S8-4 | `GET /assays` | 200 JSON, 28 entries with key/name/unit/range/type/calibrated | Owner |
+Join the `Belema Chemistry Analyzer` AP (password currently hardcoded in
+the sketch: `analyzer123` — changing it needs a recompile; HANDOFF's
+"changeable, 8+ chars" is Epic B). Recommended client: PowerShell on the
+lab PC joined to the AP, which exposes status codes:
 
-Note: the API has no authentication (HANDOFF §6d open issue) — bench AP only.
+```powershell
+$r = Invoke-WebRequest -UseBasicParsing "http://192.168.4.1/status"; $r.StatusCode; $r.Headers.'Content-Type'; $r.Content
+```
+
+(`curl.exe -i http://192.168.4.1/status` or a phone browser also work for
+bodies. Paste **raw** bodies + status codes — screenshots of rendered
+JSON are not evidence.)
+
+Code-verified contract today: all four HTTP handlers send **200
+unconditionally** (the HANDOFF "202" break was in the unshipped upgraded
+zip — S8-2 proves 200 on device). There is **no authentication** on either
+transport and **no error signalling**: even a pre-blank `/calculate`
+returns 200 with `0.000000`. The BLE command set is *larger* and *not
+shape-identical* to HTTP (reduced `/status`/`/assays`, no `blank_set` in
+BLE `/calculate`, extra `PATIENT`/`ASSAY`/`MEASURE`/`RUN_PANEL`/
+`QC_L1…3`). Python-app expectations (HANDOFF §4): `/status` reachable,
+`/setBlank` → 200, `/calculate?wavelength=N` → numeric absorbance.
+
+### S8-0 Session header
+
+Record: flashed commit, client used, SD in/out (drives `sd_card`), blank
+state (drives `blank`/`blank_set`), current assay + patient ID on Home.
+Baseline `GET /status` paste.
+
+### S8-1 HTTP GET /status
+
+Expected: 200, `application/json`, valid JSON with `device`
+("Belema Chemistry Analyzer"), `status` ("ready"), `firmware`
+("6.0.0-standalone-4848s040"), `blank`/`sd_card`/`touch` booleans,
+`assay` (current assay key), `patient_id`. Checks: (1) change the assay
+on the UI → `assay` follows; (2) set a **32-character patient ID** via the
+Patient screen (textarea maximum) → body still valid JSON with all eight
+fields present and non-null. The handler's JSON doc is 256 B — dropped or
+null fields here → `A-02`. Paste both bodies verbatim.
+
+### S8-2 HTTP GET /setBlank
+
+Expect **200** (not 202) with body exactly `{"success":true}`. Side
+effects to confirm: `/status` then shows `blank:true`; `/calculate`
+returns `blank_set:true`; `calibration.json` on SD (Sweep 4) has fresh
+`blankRaw` with `blankSet:true`. Repeat once — idempotent 200.
+
+### S8-3 HTTP GET /calculate
+
+Main probe `?wavelength=515`: post-blank water cuvette → `absorbance
+0.000000`; standard cuvette → >0. Fields: `absorbance` (JSON **number**,
+6 dp — via ArduinoJson `serialized()`), `wavelength` (echo),
+`blank_set`. Edge probes — record echoed `wavelength` + `absorbance` for
+each: (no parameter), `=0`, `=abc`, `=99999`, `=-50`. Agent maps the
+snap/wrap behaviour (missing→515 default; non-numeric→0; >65535 wraps
+uint16; everything snaps to nearest of the 12 firmware wavelengths, S6-1
+map governs the physical channel). If `blank_set:false` (no blank loaded
+from SD): expect still-200 with `0.000000` and no error field → contract
+note `A-03` — any consumer must check `blank_set` itself; this goes in
+the Python-app verdict explicitly.
+
+### S8-4 HTTP GET /assays
+
+Expect 200, **28 entries**, each with `key`, `name`, `unit`, `range`,
+`type`, `calibrated`. Paste the full body and the count
+(`(Invoke-RestMethod "http://192.168.4.1/assays").assays.Count`). Agent
+diffs keys/order/range-strings/types against `ASSAYS[]` in the sketch and
+`calibrated` flags against `calibration.json`. The handler builds this in
+a 2048 B JSON doc — truncated array, missing last entry (`co2_end`), or
+null fields → `A-01`.
+
+### S8-5 BLE command set (if a central is available — else record "skipped: no central")
+
+Nordic UART: service `6E400001-B5A3-F393-E0A9-E50E24DCCA9E`, RX `…0002`
+(write), TX `…0003` (notify) — nRF Connect or the owner app works. Note
+the negotiated MTU if shown. Send each ASCII string exactly; paste raw
+replies:
+
+- `GET /status` → reduced shape `{status, blank, assay, patient}` (no
+  device/firmware/sd_card/touch; `patient`, not `patient_id`).
+- `GET /calculate?wavelength=515` → `{absorbance, wavelength}` only (no
+  `blank_set`).
+- `GET /setBlank` → `{"success":true,"blank":true}` (differs from HTTP).
+- `GET /assays` → `{key,name}` ×28 in **one** notify — far longer than a
+  single MTU payload; paste exactly what arrives (length + JSON validity)
+  → truncation is `A-04` evidence.
+- `PATIENT TEST-001` → `{patient}` ack; verify HTTP `/status` and the
+  Home label follow. Then `PATIENT ` + 40 chars → re-check HTTP `/status`
+  validity (BLE input unbounded vs the 256 B doc; `A-02` amplifier);
+  reset to a short ID afterwards.
+- `ASSAY urea` → `{assay}`; `ASSAY bogus` →
+  `{"error":"unknown assay"}` (with the default below, the only
+  error-shaped replies in either transport).
+- `MEASURE` with assay=Urea (endpoint) → `{assay, result, unit, status}`;
+  verify a `measurements.csv` row (Sweep 4). Kinetic-assay `MEASURE` only
+  optionally and last: the reply can block ~120 s inside the BLE callback
+  (cross-ref S7-3).
+- `RUN_PANEL` → `{panel_items}` count for the panel selected on the Panel
+  screen (empty panel → 0); `QC_L1` → `{"qc":"done"}` (runs a real QC
+  check on the current assay — water cuvette).
+- `FOO` → `{"error":"unknown command"}`.
+
+Any shape mismatch that would break a consumer written against the HTTP
+contract → `A-04`.
+
+### S8-6 Negative/robustness probes
+
+- `GET /unknown` → expect 404 plain text (no `onNotFound` handler).
+- `POST /status` → expect 404 (handlers registered GET-only).
+- `GET /calculate?wavelength=515` issued **during** an AST kinetic →
+  record the client timeout in seconds (expected today — `loop()` blocked
+  in `delay()`; evidence for Epic C, a fail only if the device resets,
+  cross-ref S7-3 `H-03`).
+- Finish with a healthy `GET /status`; AP still advertising.
+
+**Close-out:** Agent diffs every pasted payload against the code contract
+above and states the Python-app verdict per HANDOFF §4 expectation
+(PASS/FAIL + field-level notes). Defects: `A-01` `/assays` truncation,
+`A-02` `/status` doc overflow (long patient ID), `A-03`
+silent-zero/no-error-signalling, `A-04` BLE↔HTTP shape or MTU-truncation
+mismatch, `A-05` routing surprises (status/method handling). Sweep 8
+passes when on-device payloads match the documented contract — or every
+mismatch is logged with its consumer impact.
 
 ## Sweep 9 — Calibration/QC integrity rules (HANDOFF §6c)
 
@@ -824,7 +936,7 @@ Note: the API has no authentication (HANDOFF §6d open issue) — bench AP only.
 | 5 Workflow smoke | S5-0…S5-7 | ◐ script prepared 2026-12-24; deferred to device (D-S5) |
 | 6 Sensor bench | S6-0…S6-5 | ◐ script prepared 2026-12-24; deferred to device (D-S6) |
 | 7 Heap/stability | S7-0…S7-5 | ◐ script prepared 2026-12-24; deferred to device (D-S7) |
-| 8 API compatibility | S8-1…S8-4 | ☐ |
+| 8 API compatibility | S8-0…S8-6 | ◐ script prepared 2026-12-24; deferred to device (D-S8) |
 | 9 Calibration rules | S9-1…S9-4 | ☐ |
 | Epics A–F | gated, see above | ☐ |
 
