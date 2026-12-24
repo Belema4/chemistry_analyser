@@ -3,25 +3,24 @@
 Status: PROPOSAL, awaiting owner approval. No code has been changed for this plan.
 
 ## 1. Sources
-
 | Source | Role |
 |---|---|
 | `BELEMA_Chemistry_Analyzer_v8_6_...py` (KivyMD, about 9,440 lines) | Statement of intent |
 | `chemistry_test.ino` (ESP32-4848S040C, LVGL v9) | Original firmware |
+| `chemistry_test_upgraded.zip` | Safety, non-blocking and navigation changes. Not compiled or flashed |
 
-
-Review depth: assay definitions, main calculations, device protocol, creatinine timing and parts of QC were read. Reports, validation studies, most UI code and `emr_bridge` (not supplied) were not.
+Review depth: assay definitions, main calculations, device protocol, creatinine timing and parts of QC were read.
+Reports, validation studies, most UI code and `emr_bridge` (not supplied) were not.
 
 ## 2. Intent
-
-A low-cost clinical chemistry analyzer: ESP32 photometer plus software for patient entry, blank, calibration, endpoint and kinetic assays, derived results, QC, reports, method validation and EMR link.
+A low-cost clinical chemistry analyzer: ESP32 photometer plus software for patient entry, blank, calibration,
+endpoint and kinetic assays, derived results, QC, reports, audit trail, method validation and EMR link.
 
 ## 3. Proposed architecture (to confirm)
-
-The touchscreen device runs routine testing on its own. The Python app stays as the workstation for reports, validation and EMR, using the device as its sensor.
+The touchscreen device runs routine testing on its own. The Python app stays as the workstation for reports,
+validation and EMR, using the device as its sensor.
 
 Firmware layers, each depending only on those below it:
-
 1. UI (LVGL) and remote API (HTTP, BLE)
 2. Job engine: non-blocking state machine for prompts, timing, cancel
 3. Calculations: pure functions, testable on a PC
@@ -32,7 +31,6 @@ Firmware layers, each depending only on those below it:
 Suggested layout: `chemistry_test.ino` plus `src/{sensor,assays,calc,jobs,storage,api,ui}`.
 
 ## 4. Device API the app expects
-
 - `GET /status`
 - `GET /setBlank`: HTTP 200 with a success/status field, blank captured at the time of the call
 - `GET /calculate?wavelength=N`: HTTP 200 with `absorbance`
@@ -40,7 +38,6 @@ Suggested layout: `chemistry_test.ino` plus `src/{sensor,assays,calc,jobs,storag
 Known break: the upgraded firmware answers `/setBlank` with 202 `confirm_on_device`, which the app treats as failure.
 
 ## 5. Assay spec taken from the app
-
 - Endpoint: Beer-Lambert against a standard; some use a serum blank.
 - AST/ALT colorimetric: lookup tables, serum blank, dilution factor 10.
 - Bilirubin: fixed factors (total 185, direct 246).
@@ -48,11 +45,21 @@ Known break: the upgraded firmware answers `/setBlank` with 202 `confirm_on_devi
 - Creatinine: readings at 30 s and 120 s; dA = A120 - A30; result = dA test / dA std x std concentration.
 - CO2 kinetic: timed standard, blank and sample; (dAs - dAb) / (dAstd - dAb) x std concentration.
 - Other kinetics: factor or ratio method.
-- Derived: LDL (Friedewald, De Cordova), cardiac risk, eGFR, anion gap, globulin, A/G, corrected calcium, indirect bilirubin and others.
+- Derived: LDL (Friedewald, De Cordova), cardiac risk, eGFR, anion gap, globulin, A/G, corrected calcium,
+  indirect bilirubin and others.
 - Unit conversion per assay. QC levels 1-3, Westgard rules, Levey-Jennings chart.
 
-## 6. Decisions from the owner
+## 5a. Behaviour to reproduce from the app as it is (do not redesign)
+- Live absorbance against time graph during kinetic analysis, updated at each reading, with countdown.
+- Kinetic readings, including timed CO2 (0, 1, 2 min; 3 replicates each) and entry of manual points.
+- Wavelength mode MANUAL or AUTO, with the wavelength actually used shown beside the readings.
+- AUTO: scan the channels, take the highest valid absorbance, lock it for standard, blank and sample,
+  store it with the calibration and result, and warn on drift.
+- Calibration curve graph, Levey-Jennings chart and patient trend graph.
+- The Python file itself is not to be changed.
+- Proposed for AS7343: AUTO scans its channels; the 15 nm approval rule applies to the chosen channel.
 
+## 6. Decisions from the owner
 - Sensor fitted: AS7343.
 - AST/ALT no longer need 340 nm.
 - Wavelengths come from the reagent inserts: editable per assay and stored with the calibration.
@@ -60,28 +67,32 @@ Known break: the upgraded firmware answers `/setBlank` with 202 `confirm_on_devi
 - Add suction of reagent volume for automated testing.
 
 ## 6a. Clock (proposed)
+DS3231 module with coin cell on the sensor I2C bus (SDA 2, SCL 1). Set from the screen or the app
+(the device runs its own access point, so no internet time). Date and time on results, QC, calibration and reports.
 
-DS3231 module with coin cell on the sensor I2C bus (SDA 2, SCL 1). Set from the screen or the app (the device runs its own access point, so no internet time). Date and time on results, QC, calibration and reports.
-
-## 6b. Suction (proposed to confirm)
-
-Sipper: peristaltic pump draws the prepared reaction mixture into a flow-through cell, reads, then washes to waste. Each assay stores aspirate volume and wash volume. Pump calibrated by weighing dispensed water. Automatic dispensing and mixing of reagent with sample is a larger design (more pumps) and is not included. GPIO is scarce: drive the pump through an I2C motor controller or expander on the sensor bus, with separate motor power and common ground. Needs: flow cell in the light path, waste bottle, air/bubble check, carryover test.
+## 6b. Suction (proposed, to confirm)
+Sipper: peristaltic pump draws the prepared reaction mixture into a flow-through cell, reads, then washes to waste.
+Each assay stores aspirate volume and wash volume. Pump calibrated by weighing dispensed water.
+Automatic dispensing and mixing of reagent with sample is a larger design (more pumps) and is not included.
+GPIO is scarce: drive the pump through an I2C motor controller or expander on the sensor bus, with separate
+motor power and common ground. Needs: flow cell in the light path, waste bottle, air/bubble check, carryover test.
 
 ## 6c. Confirmed rules
-
 - Wi-Fi: keep the current password as default; changeable in device settings and stored (8+ characters).
-- AST/ALT colorimetric: owner will create new lookup tables. Enter and store them on the device; the test stays blocked until its table and reference range exist.
-- Standards: stored automatically after a successful run and reused for later tests. Can be repeated; a successful repeat replaces the stored value, a failed one does not. Show the calibration date.
-- Wavelength: if the reagent wavelength is more than 15 nm from the nearest AS7343 channel, the test is blocked until approved. Record the approval with date, reagent wavelength and channel. Proposed: changing the wavelength clears the approval and the stored standard.
+- AST/ALT colorimetric: owner will create new lookup tables. Enter and store them on the device;
+  the test stays blocked until its table and reference range exist.
+- Standards: stored automatically after a successful run and reused for later tests. Can be repeated;
+  a successful repeat replaces the stored value, a failed one does not. Show the calibration date.
+- Wavelength: if the reagent wavelength is more than 15 nm from the nearest AS7343 channel, the test is
+  blocked until approved. Record the approval with date, reagent wavelength and channel.
+  Proposed: changing the wavelength clears the approval and the stored standard.
 
 ## 6d. Open issues
-
 1. Suction: sipper only (recommended) or also automatic dispensing and mixing.
 2. Default standard absorbances in the app are not calibrations. Block results until a real standard is run.
 3. The device API has no authentication.
 
 ## 7. Phases and acceptance
-
 1. Compile and bench test the sensor: channel map, saturation, repeatability.
 2. Restore app compatibility: the three endpoints behave as in section 4.
 3. Port the assay registry and calculations: PC tests match the Python results for the same inputs.
