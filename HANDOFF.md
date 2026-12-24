@@ -1,13 +1,19 @@
 # BELEMA Chemistry Analyzer: Handoff
 
-Status: PROPOSAL, awaiting owner approval. No code has been changed for this plan.
+Status (chemistry_test_v2.zip): NOT compiled or flashed.
+Done: live kinetic graph, MANUAL/AUTO wavelength with 15 nm approval, three-point CO2 with replicates,
+app-compatible /setBlank and /calculate.
+Not done: CO2 timed blank correction, manual time/absorbance points, calibration curve, Levey-Jennings and
+trend graphs, serum blanks, unit conversion, derived tests, remaining assays, AST/ALT table entry,
+Wi-Fi password setting, clock, suction. Approvals are stored without a date until the clock is added.
 
 ## 1. Sources
 | Source | Role |
 |---|---|
 | `BELEMA_Chemistry_Analyzer_v8_6_...py` (KivyMD, about 9,440 lines) | Statement of intent |
 | `chemistry_test.ino` (ESP32-4848S040C, LVGL v9) | Original firmware |
-| `chemistry_test_upgraded.zip` | Safety, non-blocking and navigation changes. Not compiled or flashed |
+| `chemistry_test_upgraded.zip` | First pass: safety, non-blocking and navigation changes. Superseded |
+| `chemistry_test_v2.zip` | Current firmware. Not compiled or flashed |
 
 Review depth: assay definitions, main calculations, device protocol, creatinine timing and parts of QC were read.
 Reports, validation studies, most UI code and `emr_bridge` (not supplied) were not.
@@ -35,7 +41,7 @@ Suggested layout: `chemistry_test.ino` plus `src/{sensor,assays,calc,jobs,storag
 - `GET /setBlank`: HTTP 200 with a success/status field, blank captured at the time of the call
 - `GET /calculate?wavelength=N`: HTTP 200 with `absorbance`
 
-Known break: the upgraded firmware answers `/setBlank` with 202 `confirm_on_device`, which the app treats as failure.
+v2 captures the blank immediately and returns 200 with `success`.
 
 ## 5. Assay spec taken from the app
 - Endpoint: Beer-Lambert against a standard; some use a serum blank.
@@ -91,6 +97,17 @@ motor power and common ground. Needs: flow cell in the light path, waste bottle,
 1. Suction: sipper only (recommended) or also automatic dispensing and mixing.
 2. Default standard absorbances in the app are not calibrations. Block results until a real standard is run.
 3. The device API has no authentication.
+
+## 6e. Implementation notes for v2
+- One `chemistry_test.ino`; the layered `src/` layout in section 3 is not done.
+- Wavelength settings and approvals: ESP32 flash (`Preferences`, namespace `wl`), keyed by assay index,
+  so reordering the assay table moves settings to the wrong test.
+- Calibration and QC files: `/calibration_v2.json`, `/qc_v2.json`. Older values used wrong channels.
+- A new blank is required after each power-up. Standards persist; the calibration date is not yet recorded.
+- CO2 result is still the simple standard ratio, without the timed blank correction.
+- Screen-started tests prompt for the cuvette; the app's `/setBlank` captures immediately.
+- Compile risk: `lv_chart` function names differ between LVGL 9 versions.
+- Bench check: AUTO may pick a turbid or icteric absorbance peak instead of the reaction peak.
 
 ## 7. Phases and acceptance
 1. Compile and bench test the sensor: channel map, saturation, repeatability.
