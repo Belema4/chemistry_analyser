@@ -1,0 +1,185 @@
+# Sweep plan — concrete verification tasks for the handoff
+
+Purpose: turn `HANDOFF.md` + `docs/STATUS.md` next steps into small, ordered
+bench tasks with explicit pass criteria, so everyone knows what is being done,
+by whom, and what evidence closes a task. This file is a **plan**, not evidence:
+claims only become **[VERIFIED]** when the evidence column is filled and
+`docs/STATUS.md` is updated in the same change (see `AGENTS.md` §2/§8).
+
+How to use a sweep:
+
+- **Owner / lab PC** runs the on-device steps and returns evidence (serial log
+  excerpts, photos, HTTP responses, file listings). I cannot flash or see the
+  panel from the cloud workspace.
+- **Agent** reviews evidence, makes any code fix as its own focused commit
+  (code + docs together), and updates `docs/STATUS.md`.
+- Work sweeps **in order**. Sweep 0–1 come first; do not start refactor epics
+  (section at the end) until Sweeps 1–5 pass or their defects are logged.
+- Bench use only with water/standards. No patient samples until HANDOFF
+  Phase 6 (method comparison) is done.
+
+Baseline being swept (**[VERIFIED]** in `docs/STATUS.md`): commit `1cad5e7`
+on `main` (handoff snapshot of the `2cd1708` tree), sketch
+`chemistry_test.ino`, flash 1,722,667 B (51% of 3,342,336), globals
+204,504 B (62%), ~123 KB runtime heap left, COM4 = CH340, exact FQBN in
+`AGENTS.md` §5 (`PartitionScheme=default_8MB`, `USBMode=default`,
+`CDCOnBoot=default`, `PSRAM=opi`, `FlashSize=16M`).
+
+## Sweep 0 — Baseline and repo hygiene
+
+| ID | Task | Who | Pass evidence |
+| --- | --- | --- | --- |
+| S0-1 | Sync lab PC sketch folder (`…\projects\chemistry_analyser\chemistry_test\`) to `origin/main` @ `1cad5e7`; confirm folder name = sketch name (`chemistry_test\chemistry_test.ino`) and old `chemistry_analyser.ino` is no longer opened/compiled | Owner | `git log --oneline -1` output/photo |
+| S0-2 | Close superseded PR #2 (its `lv_conf.h` trim disables the keyboard the new UI needs; commits already in `main`). **Do not merge it** | Agent, on owner say-so | PR shows Closed, not Merged |
+| S0-3 | Confirm IDE Tools match the FQBN in `AGENTS.md` §5 in the *same* sketch window used for every compile (settings are per-sketch in IDE 2.x); no `USBMode=hwcdc` builds | Owner | Tools menu screenshot or FQBN echoed by `arduino-cli compile` |
+
+## Sweep 1 — Compile, upload, boot trace
+
+| ID | Task | Who | Pass evidence |
+| --- | --- | --- | --- |
+| S1-1 | `arduino-cli compile --fqbn <AGENTS FQBN> --build-path build .` from the sketch dir; record flash/RAM from output | Owner | Compile tail output |
+| S1-2 | `arduino-cli compile --upload -p COM4 --fqbn <AGENTS FQBN> --build-path build .` (Serial Monitor closed; never two builds in parallel) | Owner | `Hash of data verified.` line |
+| S1-3 | Capture Serial0 (COM4, 115200) from reset to `[SYSTEM] Ready`; check in order: `[DISP] gfx ready`, `[TOUCH] GT911 ready at 0x5D`, `[SD] SD.begin=…`, `[BOOT] UI built`, `[BOOT] BLE up - READY`; no repeated `rst:0x8 (TG1WDT_SYS_RST)` | Owner → Agent logs verdict in `STATUS.md` | Full boot-log excerpt saved with the task result |
+
+Fail guides: blank screen + watchdog loop → pin/setup hang, check
+`docs/HARDWARE.md` invariants; touch not found → `USBMode=default` check;
+nothing on COM4 → diagnostics must be `Serial0`, not `Serial` (USB-OTG).
+
+## Sweep 2 — Visual pass, screen by screen (480×480)
+
+Photo each screen; check for clipping, overlap, contrast, header (60 px),
+side margins, and every touch target ≥ 44 px. Log defects as `V-01, V-02, …`.
+
+Screens: Home · Select Assay · Patient · Patient + keyboard · Calibration ·
+QC · QC + number keyboard · Log · Result · Panel Builder · Panel Report.
+
+| ID | Task | Who | Pass evidence |
+| --- | --- | --- | --- |
+| S2-1 | Home, Select Assay, Calibration, Log, Result, Panel Report (no keyboard) | Owner photos → Agent defect list | Photo set + defect IDs |
+| S2-2 | Patient and QC screens with keyboard hidden **and** shown (fields still visible while typing?) | Owner photos → Agent | Photo set + defect IDs |
+
+## Sweep 3 — Touch and keyboard interaction
+
+| ID | Task | Who | Pass evidence |
+| --- | --- | --- | --- |
+| S3-1 | Tap corners/edges; confirm `[TOUCH] PRESS x=… y=…` logs are in 0–479 and move in the right direction (no swapped/mirrored axes) | Owner | Serial excerpt + notes |
+| S3-2 | Navigate every tile/button and every Back button; no dead buttons | Owner | Checklist ticked per button |
+| S3-3 | Patient keyboard (`kb_patient`): type an ID → READY saves and returns home; CANCEL discards; reopening shows the saved ID | Owner | Serial/home screen evidence |
+| S3-4 | QC number keyboard (`kb_qc`): enter target and SD for a level; try empty input and very large numbers; confirm sane rejection/no crash | Owner | Evidence + defects |
+
+## Sweep 4 — SD card and persistence
+
+Precondition: FAT32 microSD seated (card ≤ 32 GB if freshly formatted).
+
+| ID | Task | Who | Pass evidence |
+| --- | --- | --- | --- |
+| S4-1 | Boot with card: expect `[SD] SD.begin=1`, `[BOOT] sdReady=1` | Owner | Boot excerpt |
+| S4-2 | Trigger one write of each kind (Blank/Standard, QC set/run, sample result, panel run); list the card from a PC reader | Owner | File listing + sizes for `/calibration.json`, `/qc.json`, `/measurements.csv`, `/reports.csv` |
+| S4-3 | Reboot; confirm calibration status, QC targets, logs and reports are still shown | Owner | Before/after evidence |
+| S4-4 | Reboot with **no card**: expect `SD.begin=0` and the UI still runs (no crash loop) | Owner | Boot excerpt |
+
+## Sweep 5 — End-to-end workflow smoke tests (bench standards/water only)
+
+Kinetic runs block the UI for their full duration (`delay()` in
+`runKinetic`) — a frozen screen for 30–120 s during these is expected, not a crash.
+
+| ID | Task | Who | Pass evidence |
+| --- | --- | --- | --- |
+| S5-1 | Endpoint smoke (Urea): Blank → Standard → Sample → Result → Done → row appears in Log with value + range status | Owner | Result photo + log row |
+| S5-2 | Generic kinetic smoke (AST): Blank → Standard → Sample → Result (note the ~60 s blocked periods) | Owner | Result photo + timings |
+| S5-3 | Creatinine: run the 177 µmol/L standard; confirm `calibration.json` shows `stdActivity=177`, `stdDeltaA>0`, `calibrated=true`; then measure the same standard as a sample and record recovery vs 177 | Owner → Agent | `calibration.json` excerpt + numbers |
+| S5-4 | Panel: add 3 assays, remove 1, run panel; check Panel Report screen and a `reports.csv` row (patient ID, timestamp field as-is) | Owner | Report photo + csv row |
+| S5-5 | QC: set a level target/SD, run that level, record the Westgard outcome text (pass/warning/reject) and the `qc.json` entry | Owner | Screen + file excerpt |
+
+After S5 passes, the remaining 25 assays get a table-driven pass (same
+Blank→Standard→Sample loop, values recorded per assay) as separate tasks
+S5-6a… — one assay per row in `STATUS.md`, not one giant session.
+
+## Sweep 6 — Sensor bench characterisation (HANDOFF Phase 1)
+
+Owner supplies the readings; Agent computes statistics and records tables.
+
+| ID | Task | Who | Pass evidence |
+| --- | --- | --- | --- |
+| S6-1 | Channel/absorbance map: with blank cuvette, record absorbance via `GET /calculate?wavelength=N` for every assay wavelength in `ASSAYS[]` (405…855 nm) | Owner → Agent computes | Raw readings table |
+| S6-2 | Saturation: step a standard through increasing concentrations; record absorbance vs concentration and note where it plateaus/clips | Owner → Agent | Table + plateau point |
+| S6-3 | Repeatability: 10× blank and 10× same standard, same cuvette; Agent computes mean/SD/CV per wavelength | Owner → Agent computes | CV table (engineering repeatability only — thresholds to be confirmed by owner, not clinical limits) |
+| S6-4 | Drift: repeat blank readings over 15 minutes | Owner → Agent | Drift table |
+
+## Sweep 7 — Heap and stability
+
+| ID | Task | Who | Pass evidence |
+| --- | --- | --- | --- |
+| S7-0 | (Code task, only if needed) Add temporary `Serial0` heap logging (`lv_mem_monitor()` + `ESP.getFreeHeap()`) — not present in the sketch today | Agent → Owner flashes | Commit + compile figures |
+| S7-1 | Record free heap at: idle Home · Wi-Fi AP with a phone connected · BLE connected (if a central is available) · each screen opened · each keyboard opened · after an endpoint assay | Owner | Heap readings table |
+| S7-2 | Soak: 10 min idle + 5× S5-1 workflow repeats; watch serial log for resets/alloc failures | Owner | Log excerpt, min-heap figure |
+
+Pass: no resets or failed allocations. If LVGL free heap gets low, the fix is
+a separate scoped change (`LV_MEM_SIZE` 128→96 KB and/or font trim per
+`docs/UI.md`) — never by disabling widgets this UI uses.
+
+## Sweep 8 — Device API compatibility (HANDOFF §4; verify-first)
+
+Join the `Belema Chemistry Analyzer` AP, then record raw request/response for
+each endpoint (browser or `curl`). Current code already sends HTTP 200 for
+all four — this sweep proves it on the device; the HANDOFF “202” break was in
+the unshipped upgraded zip.
+
+| ID | Task | Expected | Who |
+| --- | --- | --- | --- |
+| S8-1 | `GET /status` | 200 JSON with `device`, `status: ready`, `blank`, `sd_card`, `touch`, `assay`, `patient_id` | Owner |
+| S8-2 | `GET /setBlank` | **200** `{"success":true}` (not 202) | Owner |
+| S8-3 | `GET /calculate?wavelength=515` | 200 JSON with numeric `absorbance`, `wavelength`, `blank_set` | Owner |
+| S8-4 | `GET /assays` | 200 JSON, 28 entries with key/name/unit/range/type/calibrated | Owner |
+
+Note: the API has no authentication (HANDOFF §6d open issue) — bench AP only.
+
+## Sweep 9 — Calibration/QC integrity rules (HANDOFF §6c)
+
+| ID | Task | Who | Pass evidence |
+| --- | --- | --- | --- |
+| S9-1 | Successful standard run → `calibration.json` updated, `calibrated=true` (code already auto-saves) | Owner | File excerpt before/after |
+| S9-2 | Repeat standard → stored value replaced; interrupted/failed standard → previous value **kept** (define “failed” with Agent first — today the code saves unconditionally after reading) | Owner + Agent | File excerpts |
+| S9-3 | Calibration date shown on the Calibration screen and stored in `calibration.json` — **not implemented today** (no date field); log as Epic B task, do not mark pass | Agent (defer) | Defect/task ID recorded |
+| S9-4 | Wavelength rule: editable per assay, stored with calibration, >15 nm from nearest AS7343 channel blocked until approved (approval recorded with date/wavelengths) — **not implemented today**; record current nearest-channel distances per assay as input to Epic B | Agent computes from `ASSAYS[]` | Distance table |
+
+## After the sweeps — gated epics (not started until Sweeps 1–5 pass)
+
+- **Epic A — API/registry/calculations refactor (HANDOFF Phases 2–3):**
+  extract pure calculation functions + one assay registry; PC unit tests
+  against Python-app expected outputs (owner supplies sample input/output
+  vectors per assay: creatinine ratio, CO₂, bilirubin 185/246, AST/ALT lookup
+  ×10, HDL, derived LDL/eGFR/anion gap/…, unit conversions).
+- **Epic B — Storage v2 + RTC + settings:** versioned calibration/QC/log
+  files with dates, DS3231 clock on the sensor I²C bus (SDA 2/SCL 1),
+  editable wavelength + >15 nm approval (S9-3/S9-4), stored standards with
+  calibration date, changeable Wi‑Fi password (8+ chars).
+- **Epic C — Non-blocking job engine:** replace `delay()` kinetics with a
+  timed state machine + progress UI/cancel (HANDOFF layer 2).
+- **Epic D — Suction/sipper:** *owner decision gate first* (sipper-only
+  recommended vs. auto dispensing/mixing); then pump sizing, flow cell,
+  volume/carryover tests (HANDOFF Phase 4a).
+- **Epic E — Full-assay UI:** remaining assay flows, Levey–Jennings chart,
+  SD/touch/calibration status cues.
+- **Epic F — Method comparison:** against a reference analyser; gate for any
+  patient use (HANDOFF Phase 6).
+
+## Master tracker
+
+| Sweep | Tasks | Status |
+| --- | --- | --- |
+| 0 Baseline/hygiene | S0-1…S0-3 | ☐ |
+| 1 Compile/upload/boot | S1-1…S1-3 | ☐ |
+| 2 Visual pass | S2-1…S2-2 | ☐ |
+| 3 Touch/keyboards | S3-1…S3-4 | ☐ |
+| 4 SD/persistence | S4-1…S4-4 | ☐ |
+| 5 Workflow smoke | S5-1…S5-5 (+S5-6a… per assay) | ☐ |
+| 6 Sensor bench | S6-1…S6-4 | ☐ |
+| 7 Heap/stability | S7-0…S7-2 | ☐ |
+| 8 API compatibility | S8-1…S8-4 | ☐ |
+| 9 Calibration rules | S9-1…S9-4 | ☐ |
+| Epics A–F | gated, see above | ☐ |
+
+**Start here:** Sweep 0 + Sweep 1 in the first bench session (~30–45 min).
+Bring back the boot log and compile tail; Agent updates `STATUS.md` with the
+verdicts before moving to Sweep 2.
