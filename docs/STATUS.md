@@ -1,6 +1,6 @@
 # Status — Belema Chemistry Analyzer firmware
 
-_Last updated: 2026-12-24 (commit `2cd1708`, main)_
+_Last updated: 2026-12-24 (commit `1cad5e7`, main)_
 
 Legend: **[VERIFIED]** = backed by compiler output, uploaded build, or captured serial
 log. **[NOT FLASHED]** = compiled but not yet exercised on the device.
@@ -34,7 +34,7 @@ log. **[NOT FLASHED]** = compiled but not yet exercised on the device.
 
 ## Known issues / risks
 
-1. **UI not yet visually verified** on the panel — spacing, clipping, contrast, keyboard
+1. **UI not yet visually verified** on the panel (the redesign build was uploaded; hash verified) — spacing, clipping, contrast, keyboard
    overlap and touch targets need a first-flash layout pass.
 2. **Runtime heap is tight**: ~123 KB free after static globals; Wi-Fi AP + BLE +
    LVGL allocator all come from it. If allocation fails or the board resets when opening

@@ -21,8 +21,8 @@ references live in `docs/`.
   `chemistry_test.ino` (folder name matches the sketch name, as Arduino requires).
 - **Current state (high level):** hardware bring-up is done — display, touch, branding and
   the watchdog/SD-pin fix were flashed and verified on the device. The dark LVGL UI
-  redesign and on-screen keyboards compile cleanly but were **not yet flashed/visually
-  verified** at handoff. See `docs/STATUS.md` for the live checklist.
+  redesign and on-screen keyboards were uploaded (hash verified) but were
+  **not yet visually verified** at handoff. See `docs/STATUS.md` for the live checklist.
 
 ## 2. Documentation map and Markdown workflow
 

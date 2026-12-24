@@ -149,8 +149,8 @@ mounts are defined at the top of the file.
   advertises the same BLE name. The AP password is set in
   `chemistry_test.ino` (`AP_PASSWORD`) — change it before deploying a device
   anywhere beyond a bench test.
-- The current dark UI redesign and on-screen keyboards compile cleanly but
-  have not yet been flashed or visually verified on the panel; see
+- The current dark UI redesign and on-screen keyboards were uploaded to the board
+  (hash verified) but have not yet been visually verified on the panel; see
   [`docs/STATUS.md`](docs/STATUS.md) for the live checklist.
 - Assay wavelengths, reference ranges, and calibration constants live in
   the `ASSAYS[]` table in the firmware; verify them against your reagents
