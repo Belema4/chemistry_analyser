@@ -636,15 +636,135 @@ repeatability/drift are quantified — not merely when they look small.
 
 ## Sweep 7 — Heap and stability
 
-| ID | Task | Who | Pass evidence |
-| --- | --- | --- | --- |
-| S7-0 | (Code task, only if needed) Add temporary `Serial0` heap logging (`lv_mem_monitor()` + `ESP.getFreeHeap()`) — not present in the sketch today | Agent → Owner flashes | Commit + compile figures |
-| S7-1 | Record free heap at: idle Home · Wi-Fi AP with a phone connected · BLE connected (if a central is available) · each screen opened · each keyboard opened · after an endpoint assay | Owner | Heap readings table |
-| S7-2 | Soak: 10 min idle + 5× S5-1 workflow repeats; watch serial log for resets/alloc failures | Owner | Log excerpt, min-heap figure |
+**Status: [NOT RUN — deferred to device, see `docs/DEVICE-TODO.md` D-S7].**
+Needs the S7-0 logging build first; everything after that is measurement.
 
-Pass: no resets or failed allocations. If LVGL free heap gets low, the fix is
-a separate scoped change (`LV_MEM_SIZE` 128→96 KB and/or font trim per
-`docs/UI.md`) — never by disabling widgets this UI uses.
+Context (verified 2026-12-24): the sketch has **no heap instrumentation at
+all** — no `ESP.getFreeHeap()`, `lv_mem_monitor()`, or watchdog/reset
+reporting anywhere. Known memory facts: globals 204,504 B (62% of internal
+RAM, Sweep 1 build figures), LVGL pool `LV_MEM_SIZE` 128 KB in internal
+RAM, JSON documents up to 4096 B, `qcData`/`lastPanelRun` vectors growing
+in RAM, and `runKinetic()` blocking `loop()` with `delay()` for 30–120 s
+(LVGL tick, HTTP and BLE all stall during a kinetic — expect `[HEAP]` log
+gaps then; a gap ending in a fresh `[BOOT]` instead of resumed lines
+means a watchdog/driver reset).
+
+### S7-0 Heap-logging build (Agent patch → Owner compile/upload; D-S7-0)
+
+One focused change (own commit), flashed via the Sweep 1 runbook; record
+the new compile sizes in `STATUS.md`. Capture for all phases below is
+Serial0 (COM4, 115200) logged to a file for the whole session — IDE Serial
+Monitor save, or `arduino-cli monitor` redirected in PowerShell (never
+while the IDE monitor holds COM4).
+
+1. `lv_conf.h`: `LV_USE_MEM_MONITOR 0 → 1` (enables `lv_mem_monitor()`;
+   no on-screen widget is created).
+2. `chemistry_test.ino`:
+   - Add `#include <esp_heap_caps.h>`.
+   - File-scope near `blankSet`: `RTC_NOINIT_ATTR uint32_t bootCount;`
+     (survives watchdog resets, not power loss — exactly the soak case).
+   - In `setup()`, immediately after `Serial0.begin(115200);`:
+     ```cpp
+     bootCount++;
+     if (bootCount > 10000) bootCount = 1;  // garbage after true power-on
+     Serial0.printf("[BOOT] count=%u\n", (unsigned)bootCount);
+     ```
+   - In `loop()`, after `lv_timer_handler();` (reuse the existing `now`):
+     ```cpp
+     static uint32_t lastHeapLog = 0;
+     if (now - lastHeapLog >= 10000) {
+       lastHeapLog = now;
+       lv_mem_monitor_t mon;
+       lv_mem_monitor(&mon);
+       Serial0.printf("[HEAP] free=%u min=%u maxalloc=%u psram=%u lvfree=%u lvbig=%u lvfrag=%u tick=%lu\n",
+         (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMinFreeHeap(),
+         (unsigned)ESP.getMaxAllocHeap(),
+         (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
+         (unsigned)mon.free_size, (unsigned)mon.biggest_free_size,
+         (unsigned)mon.fragmentation_pct, (unsigned long)now);
+     }
+     ```
+   Serial0 only — never `Serial` (GPIO19/touch invariant). No `String`
+   allocation in the log path. Keep-or-revert is decided at close-out
+   (recommendation: keep — a 10 s Serial0 line is harmless and the boot
+   counter is permanent reset evidence); record the decision.
+3. Compile + upload per Sweep 1; paste the size lines + first minute of
+   serial (`[BOOT] count=`, first `[HEAP]` lines) as S7-0 evidence.
+
+### S7-1 Baseline states
+
+From a fresh boot (note the `[BOOT] count=`), record the nearest `[HEAP]`
+line at each state: (a) idle Home, 2 min; (b) phone joined to the AP,
+idle 1 min; (c) BLE central connected, idle 1 min (if available);
+(d) each screen opened once (Assay, Patient, Panel, Cal, QC, Log,
+Result, Report); (e) patient keyboard open; (f) QC keyboard open;
+(g) after one Sodium Sample; (h) after one AST kinetic. All screens and
+keyboards are built once in `setup()`, so (d)/(e)/(f) deltas should be
+≈0 — a persistent step-down after returning Home is a leak candidate
+(`H-01`/`H-02`).
+
+Return: state-labelled `[HEAP]` lines.
+
+### S7-2 UI-cycling soak (~15 min)
+
+Repeat ×20: Home → Assay list → pick an assay → Home → Patient (keyboard
+open/type/CANCEL once per loop) → QC (keyboard once per 4 loops) → Log
+screen → Panel (add/remove an item) → Home. Then open the Log screen ×5
+in a row. Watch the live serial: any repeated `[BOOT]` line mid-soak is
+a reset (`H-03`) — note the screen you were on.
+
+Return: the session log (or every `[HEAP]`/`[BOOT]` line). Agent computes
+drain (B/min), `maxalloc` fragmentation trend, LVGL pool trend, resets.
+
+### S7-3 Assay-run soak
+
+- Sodium Sample ×10 (water/standard per Sweep 5 stock).
+- AST kinetic ×3 — expect a ~60 s `[HEAP]` gap each (loop blocked in
+  `delay()`); lines must resume after with **no** new `[BOOT] count=`.
+  A reset here → `H-03` and raises Epic C priority.
+- Creatinine kinetic ×1 — the longest block (~120 s); same watch.
+- QC Run ×5 (L1 with water — `qcData` vectors grow by design; expect
+  small stepwise use, no cliff).
+- Panel run ×3.
+
+Return: `[HEAP]` lines bracketing each run + notes/photos of any freeze
+or reboot, naming the step you were on.
+
+### S7-4 API/storage load
+
+Phone/PC on the AP; **never during a kinetic** (`loop()` is blocked then,
+timeouts are expected behaviour today — Epic C). Record `[HEAP]` before
+and after each series; expect all-200s and flat heap:
+
+```powershell
+1..100 | ForEach-Object { (Invoke-WebRequest -UseBasicParsing "http://192.168.4.1/calculate?wavelength=515").StatusCode } | Group-Object | Select-Object Name, Count
+```
+
+Plus `/assays` ×20, `/status` ×20, `/setBlank` + a Standard save ×5. A
+per-call step-down → `H-02`. (If `/assays` JSON ever truncates, note it —
+Sweep 8 owns payload completeness; the 2048 B doc for 28 entries is
+tight.)
+
+Return: status-code counts + bracketing `[HEAP]` lines per series.
+
+### S7-5 Idle endurance (60 min)
+
+Powered on the Home screen, untouched, logging the whole hour. Pass
+evidence: a `[HEAP]` line every ~10 s all hour, `bootCount` unchanged,
+no `[BOOT]` repeats, free/LVGL figures flat within noise. (Optional
+overnight extension — owner's choice.)
+
+**Close-out:** Agent computes per-phase drain rates, min-free margins
+(internal heap and the 128 KB LVGL pool), fragmentation trend
+(`maxalloc`/`lvbig`), and reset count from your logs; results + defects
+(`H-01` sustained drain in a phase, `H-02` per-call/per-screen leak,
+`H-03` reset/watchdog, `H-04` LVGL pool pressure, `H-05` PSRAM
+exhaustion) recorded here/`STATUS.md`. Pass = no resets or failed
+allocations and no monotonic drain beyond an owner-confirmed noise band
+(suggested investigation trigger: >1 KB/min sustained in any phase). If
+LVGL free heap gets low, the fix is a separate scoped change
+(`LV_MEM_SIZE` 128→96 KB and/or font trim per `docs/UI.md`) — never by
+disabling widgets this UI uses.
 
 ## Sweep 8 — Device API compatibility (HANDOFF §4; verify-first)
 
@@ -703,7 +823,7 @@ Note: the API has no authentication (HANDOFF §6d open issue) — bench AP only.
 | 4 SD/persistence | S4-1…S4-4 | ☐ |
 | 5 Workflow smoke | S5-0…S5-7 | ◐ script prepared 2026-12-24; deferred to device (D-S5) |
 | 6 Sensor bench | S6-0…S6-5 | ◐ script prepared 2026-12-24; deferred to device (D-S6) |
-| 7 Heap/stability | S7-0…S7-2 | ☐ |
+| 7 Heap/stability | S7-0…S7-5 | ◐ script prepared 2026-12-24; deferred to device (D-S7) |
 | 8 API compatibility | S8-1…S8-4 | ☐ |
 | 9 Calibration rules | S9-1…S9-4 | ☐ |
 | Epics A–F | gated, see above | ☐ |
