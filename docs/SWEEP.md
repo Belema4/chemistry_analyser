@@ -477,14 +477,162 @@ log/calibration row is a fail for that task, not a pass.
 
 ## Sweep 6 — Sensor bench characterisation (HANDOFF Phase 1)
 
-Owner supplies the readings; Agent computes statistics and records tables.
+**Status: [NOT RUN — deferred to device, see `docs/DEVICE-TODO.md` D-S6].**
 
-| ID | Task | Who | Pass evidence |
-| --- | --- | --- | --- |
-| S6-1 | Channel/absorbance map: with blank cuvette, record absorbance via `GET /calculate?wavelength=N` for every assay wavelength in `ASSAYS[]` (405…855 nm) | Owner → Agent computes | Raw readings table |
-| S6-2 | Saturation: step a standard through increasing concentrations; record absorbance vs concentration and note where it plateaus/clips | Owner → Agent | Table + plateau point |
-| S6-3 | Repeatability: 10× blank and 10× same standard, same cuvette; Agent computes mean/SD/CV per wavelength | Owner → Agent computes | CV table (engineering repeatability only — thresholds to be confirmed by owner, not clinical limits) |
-| S6-4 | Drift: repeat blank readings over 15 minutes | Owner → Agent | Drift table |
+Owner supplies the readings; Agent computes statistics and records verdicts.
+All readings via the HTTP API from a browser/phone joined to the AP
+(`Belema Chemistry Analyzer`, 192.168.4.1) — e.g.
+`http://192.168.4.1/calculate?wavelength=515` returns
+`{"absorbance":…,"wavelength":…,"blank_set":…}` (the BLE `GET /calculate…`
+command returns the same maths). Water and developed standards only.
+
+> **Code-predicted headline — S6-1 exists to confirm or refute it.** The
+> Adafruit library runs the AS7343 in 18-channel auto-SMUX mode and
+> `readAllChannels()` burst-reads the data registers **in hardware SMUX
+> order**: FZ 450, FY 555, FXL 600, NIR 855, Clear×2, F2 425, F3 475,
+> F4 515, F6 640, Clear×2, F1 405, F7 690, F8 745, F5 550, Clear×2
+> (indices 0–17). The firmware's `WAVELENGTHS[12]` =
+> {405,425,450,475,515,550,555,600,640,690,745,855} assumes sorted order.
+> If both hold, **every index 0–11 is a different physical wavelength than
+> its name** (predicted table in S6-1) and no assay currently reads its
+> intended photodiode — the true 405/550/690/745 channels sit at indices
+> 12–15, unreachable via `wavelengthToChannel()` (which only scans 0–11).
+> Single-point-calibrated endpoints can still recover their own standard
+> on the wrong channel (Sweep 5 may pass), but sensitivity/selectivity,
+> kinetic factors and lookup tables cannot be trusted until the mapping
+> is fixed. Fixing it is out of scope for this sweep (separate commit;
+> Epic A input) — Sweep 6 proves the true map on the bench.
+
+### S6-0 Session header + pipeline sanity (10 min)
+
+Record: date/time, flashed commit (from Sweep 1 evidence), lamp type
+actually fitted, lamp warm-up ≥2 min before readings, cuvette type/path
+length, SD card inserted (needed for `calibration.json` blankRaw in S6-1).
+
+1. `GET /status` — paste the JSON. Expect `"status":"ready"`; note `blank`,
+   `sd_card`, `assay`.
+2. **Pre-blank probe** (only if step 1 shows `"blank":false`, i.e. no blank
+   loaded from SD): with a water cuvette seated,
+   `GET /calculate?wavelength=515` before any Blank this boot. Expected per
+   code: `absorbance 0.000000`, `blank_set:false` (`rawToAbsorbance` returns
+   0 when `!blankSet`). Non-zero → `R-06`. If `"blank":true` (loaded from
+   SD), skip and note it.
+3. **Timing:** time 3 consecutive `/calculate` calls. Expected ≪1 s each
+   (18CH integration ≈150 ms + HTTP overhead). ≥2 s/call or timeouts →
+   `R-06`. Note whether rapid repeats return bit-identical absorbance
+   (possible stale latch via the firmware's 500 ms `dataReady` timeout
+   path reads anyway) — note only, unless readings never change when the
+   cuvette swaps (S6-1 would expose that).
+4. **Blank:** seat the water cuvette, `GET /setBlank` (or Home→Blank), then
+   `/calculate` at 405/515/600 on the *same* cuvette. Expected:
+   `blank_set:true`, absorbance ≈0.000000 at all three (self-blank; note
+   negatives clamp to 0 in code).
+5. Paste `blankRaw[18]` from `calibration.json` (SD card on PC, per
+   Sweep 4). Reference expectations: indices 4,5,10,11,16,17 are Clear
+   photodiodes → highest counts under a white source; index 3 (NIR) low
+   under a visible LED. Any firmware-used channel with blank ≥65000 counts
+   → no measurement headroom (`R-02`; gain 256× + lamp intensity — noted
+   here, any gain change is Epic A).
+
+### S6-1 Channel-map verification — which physical wavelength does each firmware setting read?
+
+For each coloured cuvette below, read **all 12 nominal wavelengths**
+(405, 425, 450, 475, 515, 550, 555, 600, 640, 690, 745, 855) and tabulate
+absorbance. Minimum two cuvettes with different absorption peaks; three
+preferred. Mark cuvette orientation and keep it consistent.
+
+| Cuvette | Expected absorption peak |
+| --- | --- |
+| Creatinine standard, developed per S5-3 | ≈505–515 nm (Jaffé product) — the anchor |
+| Urea standard, developed per S5-1 | Record colour/reagent; Agent identifies the peak from the pattern |
+| One more standard with a distinct colour from stock (e.g. haemoglobin or bilirubin — record which) | Per its chemistry; Agent maps from pattern |
+
+Expected **if the firmware table were correct:** absorbance peaks at the
+assay wavelength and falls to ≈0 at distant settings.
+Expected **per the code reading above:** peaks shifted per index — e.g.
+the creatinine standard should be *strongest at the "640" setting* (index
+8 = F4 515 nm), while "515"/"550"/"745"/"855" (Clear channels) respond
+together, broadband and roughly equal, to *every* coloured cuvette, and
+"475" (NIR) stays near zero for visible dyes.
+
+Predicted index map (firmware nominal → physical photodiode):
+
+| Index | Nominal | Physical (predicted) | Index | Nominal | Physical (predicted) |
+| --- | --- | --- | --- | --- | --- |
+| 0 | 405 | FZ 450 | 6 | 555 | F2 425 |
+| 1 | 425 | FY 555 | 7 | 600 | F3 475 |
+| 2 | 450 | FXL 600 | 8 | 640 | F4 515 |
+| 3 | 475 | NIR 855 | 9 | 690 | F6 640 |
+| 4 | 515 | Clear TL c1 | 10 | 745 | Clear TL c2 |
+| 5 | 550 | Clear BR c1 | 11 | 855 | Clear BR c2 |
+
+Agent verdicts each index from your tables (+ blankRaw ordering from
+S6-0) and records the confirmed map in `docs/HARDWARE.md`. Any index
+disagreeing with its nominal wavelength → `R-01`. Assay→index for
+reference: sodium 415→0, potassium 425→1, chloride 450→2,
+bicarbonate/urea 475→3, calcium/creatinine/co2_end 515→4, the 550 nm
+assays→5, ast_color/alt_color 555→6, the 600 nm assays→7, albumin
+640→8, ast/alt 690→9, the 405 nm kinetics→0. Do not trust assay-table
+factors/lookups until the fix lands — Sweep 5 endpoint recoveries do not
+clear this.
+
+Return: 12-value table per cuvette + cuvette identities.
+
+### S6-2 Saturation / Beer–Lambert linearity
+
+Use the developed standard with the strongest absorbance from S6-1
+(usually creatinine). Serially dilute the *developed* solution with
+distilled water: 100%, 50%, 25%, 12.5%, 6.25%, 0% (water). At each step
+read absorbance at (a) its assay-wavelength setting and (b) the physical
+channel S6-1 proved true for that peak. Agent checks A ∝ concentration
+(halving per dilution) and locates any plateau (stray light / ADC clip).
+Plateau at low A or steps that stop halving → `R-03`. This also shows
+which setting behaves better — evidence for the `R-01` fix.
+
+Return: dilution + two absorbance columns per step.
+
+### S6-3 Repeatability (10×)
+
+Cuvette seated throughout; 10 readings ≈2 s apart:
+
+- Water cuvette at settings 405, 475, 515, 550, 600, 690 (6 series × 10).
+- Strongest standard cuvette (undisturbed) at its assay setting **and**
+  at its S6-1 true channel.
+- 10 further standard readings, **removing and reseating** the cuvette
+  each time, at the assay setting (repositioning error).
+
+Agent computes mean/SD/CV per series. Blank absorbance ≈0 → CV is
+meaningless there; judge blanks by SD of A, standards by CV. Suggested
+engineering flags for owner confirmation (engineering repeatability
+only, not clinical limits): blank SD_A > 0.002, standard CV > 2%, or
+reseat series clearly worse than seated → `R-04`.
+
+Return: the raw 10-value series per condition (paste numbers).
+
+### S6-4 Drift (15 min)
+
+Water cuvette seated, device powered, lamp on. Read at t = 0, 1, 2, 5,
+10, 15 min at settings 515 and 600 (add the S6-1 true peak channel if
+different). Include one reading within the first 10 s after power-on
+(warm-up behaviour). Agent fits slope (A/hour) against the S6-3 blank
+SD; drift that would materially move a low-level result → `R-05`.
+
+Return: timestamped readings.
+
+### S6-5 Ambient-leak probe (optional — only if the holder admits room light)
+
+Water cuvette seated and blanked; read at an assay setting with
+(a) holder covered as in normal use, (b) cover opened / bench light
+shone at the holder. Absorbance shift → ambient sensitivity (`R-07` if
+material). Skip if the optical path is enclosed.
+
+**Close-out:** Agent appends the confirmed channel map to
+`docs/HARDWARE.md`, statistics tables and the defect list
+(`R-01` channel-map mismatch, `R-02` blank clip/headroom, `R-03`
+saturation plateau, `R-04` repeatability, `R-05` drift, `R-06` pipeline
+guard/timing, `R-07` ambient leak) to this section/`STATUS.md`; Epic A
+inherits the mapping fix. Sweep 6 passes when the true map is proven and
+repeatability/drift are quantified — not merely when they look small.
 
 ## Sweep 7 — Heap and stability
 
@@ -554,7 +702,7 @@ Note: the API has no authentication (HANDOFF §6d open issue) — bench AP only.
 | 3 Touch/keyboards | S3-1…S3-6 | ◐ script prepared 2026-12-24; deferred to device (D-S3) |
 | 4 SD/persistence | S4-1…S4-4 | ☐ |
 | 5 Workflow smoke | S5-0…S5-7 | ◐ script prepared 2026-12-24; deferred to device (D-S5) |
-| 6 Sensor bench | S6-1…S6-4 | ☐ |
+| 6 Sensor bench | S6-0…S6-5 | ◐ script prepared 2026-12-24; deferred to device (D-S6) |
 | 7 Heap/stability | S7-0…S7-2 | ☐ |
 | 8 API compatibility | S8-1…S8-4 | ☐ |
 | 9 Calibration rules | S9-1…S9-4 | ☐ |
