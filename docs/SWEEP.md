@@ -33,6 +33,42 @@ on `main` (handoff snapshot of the `2cd1708` tree), sketch
 | S0-2 | Close superseded PR #2 (its `lv_conf.h` trim disables the keyboard the new UI needs; commits already in `main`). **Do not merge it** | Agent, on owner say-so | PR shows Closed, not Merged |
 | S0-3 | Confirm IDE Tools match the FQBN in `AGENTS.md` §5 in the *same* sketch window used for every compile (settings are per-sketch in IDE 2.x); no `USBMode=hwcdc` builds | Owner | Tools menu screenshot or FQBN echoed by `arduino-cli compile` |
 
+**S0 status (2026-12-24):**
+
+- S0-2 **[VERIFIED — done by Agent]:** PR #2 closed as superseded (not merged).
+  Its commits (`f8f10fe`, `77ae49f`) are not in `main` and must not be merged:
+  the `lv_conf.h` trim disables `LV_USE_KEYBOARD`, which the new UI requires.
+- S0-1 **repo side [VERIFIED], lab side [UNVERIFIED]:** clean tree at
+  `1cad5e7` (+ this sweep plan). Lab PC still owes the `git log --oneline -1`
+  evidence from `…\projects\chemistry_analyser\chemistry_test\`.
+- S0-3 **[UNVERIFIED — owner to tick]:** use the mapping below in the *same*
+  IDE window as the sketch you compile. If GUI settings keep resetting,
+  prefer the `arduino-cli` commands in `AGENTS.md` §5 (the FQBN overrides
+  per-sketch GUI state).
+
+**S0-3 tick-list — FQBN (`AGENTS.md` §5) → Arduino IDE Tools label
+(ESP32 core 3.3.12):**
+
+| Tools menu | Select exactly |
+| --- | --- |
+| Board | ESP32S3 Dev Module |
+| Upload Speed | 921600 |
+| USB Mode | **USB-OTG (TinyUSB)**  ⚠ never “Hardware CDC and JTAG” — it claims GPIO19 (touch SDA) |
+| USB CDC On Boot | Disabled |
+| USB MSC On Boot | Disabled |
+| USB DFU On Boot | Disabled |
+| Upload Mode | UART0 / Hardware CDC |
+| CPU Frequency | 240MHz (WiFi) |
+| Flash Mode | QIO 80MHz |
+| Flash Size | 16MB (128Mb) |
+| Partition Scheme | **8M with spiffs (3MB APP/1.5MB SPIFFS)** |
+| Debug Level | None |
+| PSRAM | OPI PSRAM |
+| Loop Core / Events Core | Core 1 / Core 1 |
+| Erase All Flash Before Sketch Upload | Disabled |
+| JTAG Adapter | Disabled |
+| Zigbee Mode | Disabled |
+
 ## Sweep 1 — Compile, upload, boot trace
 
 | ID | Task | Who | Pass evidence |
@@ -168,7 +204,7 @@ Note: the API has no authentication (HANDOFF §6d open issue) — bench AP only.
 
 | Sweep | Tasks | Status |
 | --- | --- | --- |
-| 0 Baseline/hygiene | S0-1…S0-3 | ☐ |
+| 0 Baseline/hygiene | S0-1…S0-3 | ◐ agent side done 2026-12-24 (S0-2 verified); lab S0-1/S0-3 pending |
 | 1 Compile/upload/boot | S1-1…S1-3 | ☐ |
 | 2 Visual pass | S2-1…S2-2 | ☐ |
 | 3 Touch/keyboards | S3-1…S3-4 | ☐ |
