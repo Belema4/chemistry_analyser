@@ -290,14 +290,86 @@ Agent updates `STATUS.md` and turns each `T-…` defect into its own fix task.
 
 ## Sweep 4 — SD card and persistence
 
-Precondition: FAT32 microSD seated (card ≤ 32 GB if freshly formatted).
+**Status: [NOT RUN — deferred to device, see `docs/DEVICE-TODO.md` D-S4].**
+Script prepared 2026-12-24 from `initSD`/`logResult`/`saveReport`/
+`saveCalibration`/`saveQC` (§6 STORAGE). Outcomes marked *(from code)* are
+predictions to confirm on the card, not verified results.
+
+Preconditions: a **FAT32** microSD (use ≤32 GB, or format larger cards with a
+FAT32 formatter — the SD library cannot read exFAT); board **powered off**
+when inserting/removing the card (SD is initialised once at boot, no hot-swap
+support); first, back up anything already on the card. Before S4-5d, copy the
+whole card contents on the PC as the restore point.
 
 | ID | Task | Who | Pass evidence |
 | --- | --- | --- | --- |
-| S4-1 | Boot with card: expect `[SD] SD.begin=1`, `[BOOT] sdReady=1` | Owner | Boot excerpt |
-| S4-2 | Trigger one write of each kind (Blank/Standard, QC set/run, sample result, panel run); list the card from a PC reader | Owner | File listing + sizes for `/calibration.json`, `/qc.json`, `/measurements.csv`, `/reports.csv` |
-| S4-3 | Reboot; confirm calibration status, QC targets, logs and reports are still shown | Owner | Before/after evidence |
-| S4-4 | Reboot with **no card**: expect `SD.begin=0` and the UI still runs (no crash loop) | Owner | Boot excerpt |
+| S4-1 | Boot with card seated: expect `[SD] SPI.begin sck=48 miso=41 mosi=47 cs=42`, `[SD] SD.begin=1`, `[BOOT] sdReady=1`; Home status shows `SD card: OK` | Owner | Boot excerpt + Home photo |
+| S4-2 | Fresh-card first boot, then trigger writes in order a–f below, listing the card (PC reader) after boot and after step f | Owner | File listings + full text of the 4 files |
+| S4-3 | Power-cycle reboot **with the card still in**; confirm what persisted (and what did not) per the expected table below | Owner | Boot excerpt + Home/Log/QC and `/assays` evidence before vs after |
+| S4-4 | Reboot with **no card** (power off to remove): `SD.begin=0`, `sdReady=0`, Home shows `SD card: NO`, UI still runs with no reset loop | Owner | Boot excerpt + Home photo |
+| S4-5 | Failure/edge probes a–d below (no-card writes, corrupt JSON, long log, comma in patient ID) | Owner | Excerpts + defects `C-xx` |
+
+**S4-2 write triggers, in order** *(file behaviour from code)*:
+
+- **First boot alone** creates only `measurements.csv`
+  (`timestamp,patient_id,assay,result,unit,status`) and `reports.csv`
+  (`timestamp,patient_id,panel,assay,result,unit,status`) — header line
+  only, and only if each file is missing. `calibration.json`/`qc.json` do
+  **not** exist yet.
+- **a. Blank** (Home or Calibration) → `calibration.json` created:
+  `blankSet:true`, `blankRaw` with 18 numbers, 28 assay objects initially
+  `calibrated:false`.
+- **b. Standard on Sodium** (endpoint, fast) → same file rewritten,
+  sodium `calibrated:true` with non-zero `stdAbs`/`stdConc`.
+- **c. Sample on Sodium** with a patient ID set (e.g. `PAT-001`) →
+  `measurements.csv` gains one row:
+  `<millis_since_boot>,PAT-001,sodium,<value 4dp>,<unit>,<status>` — note the
+  “timestamp” is `millis()` (no RTC yet, Epic B), so it restarts near 0 after
+  every reboot. Record the actual row.
+- **d. QC Set L1** (Target `100.5`, SD `2.5`, from Sweep 3) → `qc.json`
+  created; sodium `L1` has `target:100.5`, `sd:2.5`, `set:true`, `data:[]`.
+- **e. QC Run L1** → `qc.json` rewritten with one `data` entry
+  `[value, target, sd, pass, ts]`; `ts` is also `millis()`.
+- **f. Panel run** (2 endpoint assays, e.g. Sodium + Urea) → `reports.csv`
+  gains 2 rows sharing one timestamp, panel name `Custom panel (2 assays)`.
+
+**S4-3 persistence expectations after reboot** *(from code)*:
+
+| After reboot | Expected |
+| --- | --- |
+| Home status line | `Blank: OK` (blankSet persisted), `SD card: OK`, panel count **0** (panel is RAM-only) |
+| Sodium result without re-blanking | Works from stored blank + standard (proves `calibration.json` reload) |
+| Log screen | Previous `measurements.csv` rows visible (last 20) |
+| QC screen/list | L1 target/SD and the S4-2e entry still shown (proves `qc.json` reload) |
+| Panel Report screen | **Empty history** — report list is RAM-only (`lastPanelRun` is not reloaded), even though `reports.csv` on the card has the rows. Record as finding `C-…`, not a pass. |
+
+**S4-5 failure/edge probes** *(expected from code — record actual behaviour)*:
+
+- **a. No-card writes (from S4-4 state):** tap Blank, Standard, QC Set/Save
+  purposes and run a Sample. *Expected:* the UI still claims success (e.g.
+  QC pill “saved” in green) because every save/log function returns silently
+  when `sdReady=0`; **nothing is written**. Then power off, insert the S4
+  card, reboot — the no-card Blank/Standard/QC values must be gone. Log the
+  misleading-success behaviour as `C-…`.
+- **b. No-card Log screen:** expect the single line
+  “SD card not ready - logs unavailable”.
+- **c. Corrupt-JSON probe (only with the backup from Preconditions):** edit
+  `calibration.json` on the PC to invalid JSON (e.g. truncate it), reboot →
+  *expected:* loads fail silently to defaults (`Blank: NO`, nothing
+  calibrated), no crash loop. Restore the backup, reboot, confirm recovery.
+- **d. Long-log probe:** run Sample a few more times until
+  `measurements.csv` exceeds ~2 KB, open Log → *expected:* last 20 lines
+  shown; note if the first displayed line is garbled (the reader seeks to
+  `size-2048` without aligning to a line boundary).
+- **e. Comma probe:** set patient ID to `A,B`, run a Sample, inspect the new
+  CSV row on the PC → *expected:* the comma shifts the columns (no quoting/
+  escaping in `logResult`). Record as `C-…`.
+
+Pass = S4-1 boot lines, S4-2 six-step file evidence (listings + full file
+texts), S4-3 table confirmed row by row, S4-4 no-card boot, and S4-5
+outcomes recorded (defects `C-01…` where behaviour diverges from the
+expectations above). Agent updates `STATUS.md`; `C-…` items become Epic B
+inputs (RTC timestamps, write-failure feedback, CSV escaping, report reload).
 
 ## Sweep 5 — End-to-end workflow smoke tests (bench standards/water only)
 
