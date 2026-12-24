@@ -373,20 +373,107 @@ inputs (RTC timestamps, write-failure feedback, CSV escaping, report reload).
 
 ## Sweep 5 — End-to-end workflow smoke tests (bench standards/water only)
 
-Kinetic runs block the UI for their full duration (`delay()` in
-`runKinetic`) — a frozen screen for 30–120 s during these is expected, not a crash.
+**Status: [NOT RUN — deferred to device, see `docs/DEVICE-TODO.md` D-S5].**
+Script prepared 2026-12-24 from `ASSAYS[]`, `calculateEndpoint`/
+`calculateKineticFactor`/`calculateKineticRatio`, `runKinetic`,
+`performBlank`/`performStandardCalibration`/`measureAssay`, `runQCCheck`/
+`evalWestgard`. Outcomes marked *(from code)* are predictions to confirm.
+
+Safety/scope: water and commercial standards only — **no patient samples**
+until HANDOFF Phase 6 (method comparison). Use the same cuvette type and
+orientation for blank/standard/sample; during a kinetic run the cuvette
+must stay exactly in place between the timed reads. Record in every
+session header: date, firmware file/commit, SD card ID, reagent +
+standard lots/expiry, cuvette type. Kinetic runs freeze the UI for their
+full duration (`delay()` in `runKinetic`) — expected, not a crash; time
+each run with a phone stopwatch and report actual vs expected seconds.
+If no blank was captured, absorbance reads 0.0 — an all-zero session means
+“redo Blank”, not “sensor dead”.
+
+Suggested sessions: **A** = S5-0…S5-3 · **B** = S5-4…S5-6 · **C+** = S5-7
+matrix (endpoints first, then kinetics).
 
 | ID | Task | Who | Pass evidence |
 | --- | --- | --- | --- |
-| S5-1 | Endpoint smoke (Urea): Blank → Standard → Sample → Result → Done → row appears in Log with value + range status | Owner | Result photo + log row |
-| S5-2 | Generic kinetic smoke (AST): Blank → Standard → Sample → Result (note the ~60 s blocked periods) | Owner | Result photo + timings |
-| S5-3 | Creatinine: run the 177 µmol/L standard; confirm `calibration.json` shows `stdActivity=177`, `stdDeltaA>0`, `calibrated=true`; then measure the same standard as a sample and record recovery vs 177 | Owner → Agent | `calibration.json` excerpt + numbers |
-| S5-4 | Panel: add 3 assays, remove 1, run panel; check Panel Report screen and a `reports.csv` row (patient ID, timestamp field as-is) | Owner | Report photo + csv row |
-| S5-5 | QC: set a level target/SD, run that level, record the Westgard outcome text (pass/warning/reject) and the `qc.json` entry | Owner | Screen + file excerpt |
+| S5-0 | Preflight: SD card in (`SD.begin=1`), patient ID `PAT-001` set, active assay selected via Select Assay, blank cuvette fitted; tap Blank once and confirm Home `Blank: OK` | Owner | Session header + Home photo |
+| S5-1 | Urea endpoint full loop (§ below) incl. pre-standard probe | Owner → Agent computes recovery | Result values/photos, `calibration.json` urea object, log rows |
+| S5-2 | AST generic kinetic: Standard (60 s) → Sample = same standard (60 s) | Owner → Agent computes recovery vs 40 U/L | Timings, result, `calibration.json` ast object |
+| S5-3 | Creatinine ratio: pre-standard probe → 177 µmol/L Standard (120 s) → same standard as Sample (120 s) | Owner → Agent computes recovery vs 177 | Timings, both results, `calibration.json` creatinine object |
+| S5-4 | CO2 kinetic ratio (Session B; skip-mark with reason if no CO2 standard/reagent) | Owner → Agent computes recovery vs 25 | Timings, results, `calibration.json` co2 object |
+| S5-5 | Panel (endpoint-only): add Sodium+Urea+Calcium, remove Urea, run panel; check Report screen + `reports.csv` | Owner | Report photo + 2 csv rows |
+| S5-6 | QC/Westgard on Sodium: no-target probe → Set L1 140/2.0 → water run → standard run → repeat runs | Owner → Agent checks z/rules | Pill text/photos, QC list, `qc.json` entries |
+| S5-7 | Full 28-assay matrix (table below), one row per assay | Owner → Agent verifies status/recovery | Completed matrix + file excerpts |
 
-After S5 passes, the remaining 25 assays get a table-driven pass (same
-Blank→Standard→Sample loop, values recorded per assay) as separate tasks
-S5-6a… — one assay per row in `STATUS.md`, not one giant session.
+**S5-1 Urea (endpoint) script.** Select Urea. **Probe first:** tap Sample
+*before* any Standard → *expected (from code)*: a non-zero result using the
+table defaults (`stdAbs` 3.3 / `stdConc` 7.14) — results are **not** blocked
+pre-calibration (HANDOFF §6d finding to record). Then: Blank → Standard
+(Urea standard fitted) → Sample with distilled water (expect ≈0 → badge
+`LOW` vs 2.5–7.8) → Sample with the Urea standard as “sample” (Agent:
+recovery = result ÷ 7.14 × 100%). After each Sample: Done → Home, open Log
+and confirm the row. Record every displayed value/unit/`Reference:` line.
+
+**S5-2 AST (generic kinetic, factor method).** Select AST. Standard tap:
+reads, freezes **60 s**, reads again. Then Sample with the same AST standard
+another 60 s. *Expected (from code):* `calibration.json` ast =
+`kineticFactor:1746, stdDeltaA:<measured>, stdActivity:40, calibrated:true`;
+activity = ΔA×1746 (per-minute normalised). Agent: recovery vs 40 U/L.
+Optional third run: water as sample (expect ≈0 after 60 s) if time allows.
+
+**S5-3 Creatinine (ratio method, special timing).** Select Creatinine.
+**Probe:** Sample before Standard → *expected*: `0.00` (ratio guard:
+no stored `stdDeltaA` yet). Standard run with 177 µmol/L standard fitted:
+UI freezes, reads at **30 s** and **120 s** (2 min total — do not touch the
+cuvette). Confirm `calibration.json`: `stdActivity:177`,
+`stdDeltaA:<recorded, signed — verbatim>`, `calibrated:true`. Sample run
+with the same standard (another 120 s): *expected* a result near 177 if ΔA
+reproduces; Agent computes recovery %. A zero/negative `stdDeltaA` is a
+finding to photograph/log (`W-…`), not a reason to re-tap blindly.
+
+**S5-4 CO2 kinetic (ratio, reversed sign).** Select CO2 (Kinetic) — not
+CO2 (Endpoint). Standard: reads at 0 s, 60 s (discarded), 120 s;
+ΔA = A0−A120 *(from code)*. Sample with the CO2 standard (25 mmol/L):
+another 120 s; Agent: recovery vs 25. If no CO2 standard/reagent is
+available, mark the row `DEF — no standard`, never substitute co2_end.
+
+**S5-5 Panel (endpoints only).** Patient `PAT-001` set. Panel Builder: add
+Sodium, Urea, Calcium; remove Urea (pill/Home count = 2). Home → Run Panel
+(instant for endpoints) → Report rows `Name: value unit [STATUS]` with
+coloured borders; `reports.csv` gains 2 rows with one shared ms timestamp.
+Kinetics in a panel would block for the sum of their intervals — excluded
+from this smoke by design.
+
+**S5-6 QC / Westgard (Sodium, endpoint).** (a) *No-target probe:* QC →
+Run L1 before any Set → *expected (from code)*: green pill
+`L1 = <v>  OK No target/SD` and a PASS entry — record verbatim as a finding.
+(b) Set L1 Target `140`, SD `2` (Sweep 3 script). Run L1 with **water**
+fitted → *expected*: huge negative z → red `REJECT 1-3s`. Run L1 again with
+**Sodium standard** fitted → z near 0 → `OK`, list row `L1 <v> z=… PASS`.
+(c) Run L1 with water twice more → record the exact rule text each time;
+*expected from code:* `2-2s` once two same-side z>2 history points exist,
+then `3-1s` — note `AGENTS.md` lists a `4-1s` rule the code does not
+implement (it implements 3-1s); report the strings actually shown as
+`Q-…` mismatches. Agent verifies z = (value−target)/sd for every entry and
+the `qc.json` `data` arrays `[value,target,sd,pass,ts]`.
+
+**S5-7 Full assay matrix** (after S5-1…S5-6 pass or are defect-logged).
+Per assay, in table groups — endpoints first (20: sodium, potassium,
+chloride, bicarbonate, calcium, magnesium, phosphate, urea, uric_acid, tc,
+hdl, tg, ast_color, alt_color, tbili, dbili, tprotein, albumin,
+haemoglobin, co2_end), then kinetics (8: creatinine, ast, alt, alp, ggt,
+amylase, lipase, co2; allow ~2 min per kinetic standard+sample, 4 min for
+creatinine/co2). Per row record: Blank ✓ · Standard saved (file excerpt) ·
+Sample-water value · Sample-standard value · badge shown · Log row present.
+Agent verifies per row: badge matches `determineStatus` for the recorded
+value/range, recovery for standard-as-sample, and the known code paths —
+lookup assays (ast/alt_color) ignore `stdAbs`; bilirubin is factor-only
+(185/246, `stdConc` stays 0); co2_end returns 0 before its Standard
+(table `stdAbs=0`); factor kinetics reuse the table factor after calibration.
+
+Pass = S5-0…S5-6 evidence returned with timings, recoveries computed by
+Agent, `W-…`/`Q-…` defects logged, and each S5-7 matrix row completed or
+explicitly `DEF — reason`. A workflow that displays a result but writes no
+log/calibration row is a fail for that task, not a pass.
 
 ## Sweep 6 — Sensor bench characterisation (HANDOFF Phase 1)
 
@@ -466,7 +553,7 @@ Note: the API has no authentication (HANDOFF §6d open issue) — bench AP only.
 | 2 Visual pass | S2-1…S2-3 | ◐ checklist prepared 2026-12-24; photos deferred to device (D-S2) |
 | 3 Touch/keyboards | S3-1…S3-6 | ◐ script prepared 2026-12-24; deferred to device (D-S3) |
 | 4 SD/persistence | S4-1…S4-4 | ☐ |
-| 5 Workflow smoke | S5-1…S5-5 (+S5-6a… per assay) | ☐ |
+| 5 Workflow smoke | S5-0…S5-7 | ◐ script prepared 2026-12-24; deferred to device (D-S5) |
 | 6 Sensor bench | S6-1…S6-4 | ☐ |
 | 7 Heap/stability | S7-0…S7-2 | ☐ |
 | 8 API compatibility | S8-1…S8-4 | ☐ |
