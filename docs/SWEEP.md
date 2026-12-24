@@ -194,12 +194,99 @@ with a logged defect is “photographed, fix pending” — not passed.
 
 ## Sweep 3 — Touch and keyboard interaction
 
+**Status: [NOT RUN — deferred to device, see `docs/DEVICE-TODO.md` D-S3].**
+Script prepared 2026-12-24 from `chemistry_test.ino` (GT911 `readTouch`,
+keyboard handlers §11). Expected outcomes below marked *(from code)* are
+predictions to confirm on the panel, not verified results.
+
+Preconditions: Sweep 1 boot clean (Home visible); Serial0 monitor (COM4,
+115200) open to capture `[TOUCH] PRESS` logs — note the sketch logs **one
+line per press transition**, so hold-and-drag produces a single log line.
+Select **Sodium** (endpoint, instant) as the active assay before any Sample
+tap in S3; a kinetic assay would block in `runKinetic` by design (Sweep 5).
+
 | ID | Task | Who | Pass evidence |
 | --- | --- | --- | --- |
-| S3-1 | Tap corners/edges; confirm `[TOUCH] PRESS x=… y=…` logs are in 0–479 and move in the right direction (no swapped/mirrored axes) | Owner | Serial excerpt + notes |
-| S3-2 | Navigate every tile/button and every Back button; no dead buttons | Owner | Checklist ticked per button |
-| S3-3 | Patient keyboard (`kb_patient`): type an ID → READY saves and returns home; CANCEL discards; reopening shows the saved ID | Owner | Serial/home screen evidence |
-| S3-4 | QC number keyboard (`kb_qc`): enter target and SD for a level; try empty input and very large numbers; confirm sane rejection/no crash | Owner | Evidence + defects |
+| S3-1 | Coordinate sweep: tap 9 points (~20 px inset corners, edge midpoints, centre); record each `[TOUCH] PRESS x=… y=…`. Expected *(from code)*: values in 0–479, x grows left→right, y grows top→bottom (TL small/small, TR large/small, BL small/large, BR large/large, centre ~240/~240); one log per tap, second log only after release + re-tap | Owner | 9-row coordinate table + serial excerpt |
+| S3-2 | Navigation matrix: every control below responds and lands where stated; no dead buttons anywhere | Owner | Matrix ticked per control + defects `T-xx` |
+| S3-3 | Patient keyboard script (steps below) | Owner | Serial/screen evidence per step |
+| S3-4 | QC number-keyboard script (steps below) | Owner | Evidence + defects |
+| S3-5 | List scrolling: Assay (28 rows, tap last row), Panel add/remove, Log/QC empty states | Owner | Outcome per list |
+| S3-6 | Sample→Result→Done navigation loop on Sodium (endpoint) | Owner | Result screen value + return Home |
+
+**S3-1 fail signatures to report verbatim:** axes swapped (TR tap logs small
+x / large y), mirrored X or Y, dead corners/edges, coordinates ≥480 (code
+ignores out-of-range taps — a corner that does nothing while logging nothing
+is a finding, T-…), or multiple PRESS lines for one tap.
+
+**S3-2 navigation matrix** *(from code — confirm each)*:
+
+- Home tiles: Assay→Select Assay · Patient→Patient (field prefilled with the
+  saved ID) · Panel→Panel Builder · Calib→Calibration · QC→Quality Control ·
+  Log→System Log.
+- Select Assay row tap → sets active assay and **returns Home immediately**
+  (Home assay line changes; reopening the list shows that row teal + “(active)”).
+- Panel Builder: tap an assay under “Add assay” → pill count +1, row moves to
+  the amber “In panel” section; tap an in-panel row → removed, count −1.
+- Patient screen has **no Back button**: Save → Home with the trimmed ID;
+  Cancel (screen button) → Home **without** saving.
+- Calibration: Blank and Standard buttons respond (status card text changes);
+  Back → Home with refresh. (Real blank/standard correctness is Sweep 5.)
+- QC: Set L1/L2/L3 give the green “saved” pill; Run L1–L3 are Sweep 5 (S3
+  only notes they respond without freezing beyond a normal assay read);
+  Back hides the keyboard and returns Home.
+- Log / Panel Report: Back → Home. Result: Done → Home.
+
+**S3-3 Patient keyboard (`kb_patient`, text mode) script:**
+
+1. Open Patient (Home initially shows `Patient: (none)`). Tap the textarea →
+   keyboard shows; record its keys (shift? 123 mode? READY/CANCEL labels).
+2. Type `PAT-001`. Tap keyboard **CANCEL** → *expected (from code)*: keyboard
+   hides, you **stay on the Patient screen**, the typed text is **not**
+   reverted, and nothing is saved yet.
+3. Reopen the keyboard, change the text to `PAT-002`, tap keyboard **READY**
+   → *expected*: keyboard hides, screen returns **Home**, Home shows
+   `Patient: PAT-002`.
+4. Reopen Patient → field is prefilled `PAT-002`. Edit it to `PAT-003`, tap
+   the screen **Cancel** button → Home still shows `PAT-002`.
+5. Clear the field completely, tap **Save** → Home shows `Patient: (none)`.
+   Record each outcome; any mismatch (e.g. CANCEL navigating away, READY not
+   saving) is a `T-…` defect. Also note max-length behaviour at 32 chars.
+
+**S3-4 QC number keyboard (`kb_qc`, number mode) script:**
+
+1. QC pill initially shows the assay name + L1/L2/L3 run counts.
+2. Tap **Target**, enter `100.5`, tap READY → *expected*: keyboard hides, you
+   stay on QC, Target still shows `100.5`. Tap **SD**, enter `2.5`, READY.
+3. **Binding test:** tap SD first, type `3`, READY; then tap Target and READY
+   without typing. Confirm the `3` landed in SD only (reopen each field).
+4. Tap **Set L1** → pill turns green “Level 1 target and SD saved”. Note:
+   the saved numbers themselves are not displayed by this screen afterwards.
+5. **Empty-input probe:** clear both fields (backspace all), tap **Set L2** →
+   *expected (from code)*: pill **still** says saved, because empty text is
+   converted with `toFloat()` = 0.0 and stored. Record as defect `T-…` if
+   observed (no validation). Restore sane values afterwards.
+6. **Huge-input probe:** enter `9999999999` (field max 10 chars), Set L3 →
+   record stored/displayed behaviour and confirm no crash/freeze.
+7. **Keyboard CANCEL probe:** type `555` in Target, tap keyboard CANCEL →
+   *expected*: keyboard hides, stays on QC, field keeps `555` (not reverted).
+
+**S3-5 lists:** scroll Assay to the bottom and tap the last row (CO2
+Endpoint) → Home shows it active. In Panel, add two assays, remove the
+first, confirm by name that the correct one was removed (removal is by list
+position). Log screen initial states: with no card expect “SD card not
+ready - logs unavailable”; QC list with no runs expects “No QC runs recorded
+for this assay”.
+
+**S3-6 loop:** with Sodium active, tap **Sample** on Home → Result screen
+(record the displayed value/unit/range/status exactly as shown, whatever
+cuvette is fitted) → **Done** → Home. This proves navigation only; assay
+correctness is Sweep 5.
+
+Pass = coordinate table 9/9 monotonic, navigation matrix fully ticked,
+S3-3/S3-4 outcomes match (or defects logged `T-01…` with the exact step),
+list scroll/tap behaviour recorded, and the serial PRESS excerpts returned.
+Agent updates `STATUS.md` and turns each `T-…` defect into its own fix task.
 
 ## Sweep 4 — SD card and persistence
 
@@ -305,7 +392,7 @@ Note: the API has no authentication (HANDOFF §6d open issue) — bench AP only.
 | 0 Baseline/hygiene | S0-1…S0-3 | ◐ agent side done 2026-12-24 (S0-2 verified); lab S0-1/S0-3 pending |
 | 1 Compile/upload/boot | S1-1…S1-3 | ◐ deferred to device (`DEVICE-TODO.md` D-S1-1…D-S1-3); runbook ready |
 | 2 Visual pass | S2-1…S2-3 | ◐ checklist prepared 2026-12-24; photos deferred to device (D-S2) |
-| 3 Touch/keyboards | S3-1…S3-4 | ☐ |
+| 3 Touch/keyboards | S3-1…S3-6 | ◐ script prepared 2026-12-24; deferred to device (D-S3) |
 | 4 SD/persistence | S4-1…S4-4 | ☐ |
 | 5 Workflow smoke | S5-1…S5-5 (+S5-6a… per assay) | ☐ |
 | 6 Sensor bench | S6-1…S6-4 | ☐ |
