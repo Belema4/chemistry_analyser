@@ -14,7 +14,7 @@ log. **[NOT FLASHED]** = compiled but not yet exercised on the device.
 | Display + touch bring-up | **[VERIFIED]** | Pre-redesign build (`chem_build10`) uploaded to COM4, booted past `[DISP] gfx ready` and `[TOUCH] GT911 ready at 0x5D`; touch presses printed `[TOUCH] PRESS x=.. y=..`. |
 | Device branding | **[VERIFIED]** | AP SSID / BLE name / boot banner now read `Belema Chemistry Analyzer`. |
 | SD pin remap | **[VERIFIED (no card)]** | `[SD] SPI.begin sck=48 miso=41 mosi=47 cs=42`, `[SD] SD.begin=0` — no card/failure at last boot; GPIO26 removed. Needs a real FAT32 card to confirm `SD.begin=1`. |
-| Dark LVGL UI redesign (`2cd1708`) | **[NOT FLASHED]** | Compiles cleanly; not yet uploaded or viewed on the 480×480 panel. |
+| Dark LVGL UI redesign (`2cd1708`) | **[VERIFIED (uploaded; visual pending)]** | Uploaded to COM4 (hash verified); not yet viewed on the 480×480 panel. |
 | On-screen keyboards (`kb_patient`, `kb_qc`) | **[NOT FLASHED]** | Present in source, compile clean; not tapped on device. |
 | Creatinine 177 standard end-to-end | **[UNVERIFIED]** | Code uses `(A120 - A30)test / (A120 - A30)std * 177` with `stdActivity = 177.0` and `stdDeltaA = 0.010`; needs a calibrated standard on SD to produce results. |
 
@@ -54,7 +54,7 @@ log. **[NOT FLASHED]** = compiled but not yet exercised on the device.
 
 ## Next steps (in order)
 
-1. Compile + upload `2cd1708` to COM4; capture UART0 boot trace; confirm `[BOOT] BLE up - READY`
+1. Capture the UART0 boot trace for the uploaded `2cd1708` build; confirm `[BOOT] BLE up - READY`
    and no `TG1WDT_SYS_RST` loop.
 2. Visual pass on every screen at 480×480: Home, Select Assay, Patient (+ keyboard),
    Calibration, QC (+ number keyboard), Log, Result, Panel Builder, Panel Report.
@@ -74,3 +74,4 @@ log. **[NOT FLASHED]** = compiled but not yet exercised on the device.
 | 2026-12-24 | `arduino-cli compile` FQBN (see `AGENTS.md`), `chemistry_test/` at `2cd1708` | Pass: flash 1,722,667 B (51%), globals 204,504 B (62%). |
 | earlier | Upload `chem_build10` (pre-redesign), monitor COM4 | Booted to `[BOOT] BLE up - READY`; `SD.begin=0`; GT911 at 0x5D; touch presses logged. |
 | earlier | Touch + SD pin fixes flashed | Touch working; SD pins 42/47/41/48 initialized after display; no watchdog loop. |
+| 2026-12-24 | Upload current UI build (commit `2cd1708`) via `arduino-cli compile --upload -p COM4 ... --build-path ...` | `Hash of data verified.`; `Hard resetting via RTS pin...`; flash 1,722,667 B (51%), globals 204,504 B (62%). Upload completed; boot trace capture not possible in this session (serial tooling unavailable). |
