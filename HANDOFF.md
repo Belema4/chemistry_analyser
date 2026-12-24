@@ -8,7 +8,7 @@ Status: PROPOSAL, awaiting owner approval. No code has been changed for this pla
 |---|---|
 | `BELEMA_Chemistry_Analyzer_v8_6_...py` (KivyMD, about 9,440 lines) | Statement of intent |
 | `chemistry_test.ino` (ESP32-4848S040C, LVGL v9) | Original firmware |
-| `chemistry_test_upgraded.zip` | Safety, non-blocking and navigation changes. Not compiled or flashed |
+
 
 Review depth: assay definitions, main calculations, device protocol, creatinine timing and parts of QC were read. Reports, validation studies, most UI code and `emr_bridge` (not supplied) were not.
 
