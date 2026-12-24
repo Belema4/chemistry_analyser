@@ -71,11 +71,80 @@ on `main` (handoff snapshot of the `2cd1708` tree), sketch
 
 ## Sweep 1 — Compile, upload, boot trace
 
+Preconditions: Sweep 0 lab side done (S0-1 sync + S0-3 tick-list/FQBN);
+board plugged into the **side USB-C** port (CH340, COM4); Serial Monitor
+closed during upload; only one build at a time. **[UNVERIFIED]** until the
+lab evidence below is returned — the previous upload in `STATUS.md` was by
+the earlier session, this sweep re-proves it on the current tree.
+
 | ID | Task | Who | Pass evidence |
 | --- | --- | --- | --- |
-| S1-1 | `arduino-cli compile --fqbn <AGENTS FQBN> --build-path build .` from the sketch dir; record flash/RAM from output | Owner | Compile tail output |
-| S1-2 | `arduino-cli compile --upload -p COM4 --fqbn <AGENTS FQBN> --build-path build .` (Serial Monitor closed; never two builds in parallel) | Owner | `Hash of data verified.` line |
-| S1-3 | Capture Serial0 (COM4, 115200) from reset to `[SYSTEM] Ready`; check in order: `[DISP] gfx ready`, `[TOUCH] GT911 ready at 0x5D`, `[SD] SD.begin=…`, `[BOOT] UI built`, `[BOOT] BLE up - READY`; no repeated `rst:0x8 (TG1WDT_SYS_RST)` | Owner → Agent logs verdict in `STATUS.md` | Full boot-log excerpt saved with the task result |
+| S1-1 | Compile with the exact FQBN (PowerShell block below); record the sketch-size and global-variable lines | Owner | Compile tail output |
+| S1-2 | Upload with the same FQBN to COM4 (`Hash of data verified.`) | Owner | Upload tail output |
+| S1-3 | Capture the Serial0 boot trace (COM4, 115200) from reset; check every line of the pass checklist below | Owner → Agent logs verdict in `STATUS.md` | Full boot-log text |
+
+### S1 Windows (PowerShell) runbook — copy/paste as one block from the sketch folder
+
+Run from the folder containing `chemistry_test.ino` (adjust the `cd` path if
+your lab layout differs). A fresh `--build-path build` recompiles LVGL and
+takes minutes — let it finish untouched, and only run compile+upload once:
+
+```powershell
+$cli  = "C:\Program Files\Arduino IDE\resources\app\lib\backend\resources\arduino-cli.exe"
+$fqbn = "esp32:esp32:esp32s3:UploadSpeed=921600,USBMode=default,CDCOnBoot=default,MSCOnBoot=default,DFUOnBoot=default,UploadMode=default,CPUFreq=240,FlashMode=qio,FlashSize=16M,PartitionScheme=default_8MB,DebugLevel=none,PSRAM=opi,LoopCore=1,EventsCore=1,EraseFlash=none,JTAGAdapter=default,ZigbeeMode=default"
+cd C:\Users\ADMIN\projects\chemistry_analyser\chemistry_test
+& $cli compile --fqbn $fqbn --build-path build .
+& $cli compile --upload -p COM4 --fqbn $fqbn --build-path build .
+```
+
+- **S1-1 pass:** `Sketch uses … bytes (…% of 3342336)` and
+  `Global variables use … bytes` print without errors (baseline at this
+  source: 1,722,667 B / 51%, globals 204,504 B / 62%). On
+  `file truncated` / `undefined reference` linker errors: stop, do **not**
+  edit library sources — follow README Troubleshooting (clean caches) and
+  send the full output back.
+- **S1-2 pass:** upload tail shows `Hash of data verified.` followed by a
+  hard reset via RTS. “Done uploading”-style IDE messages are not required;
+  the `arduino-cli` output above is the evidence.
+
+### S1-3 boot-trace pass checklist (Serial0, COM4, 115200)
+
+Open the Serial Monitor (or any COM4 terminal at 115200) **first**, then
+press the board's RST/EN button so capture starts at reset. Copy the whole
+log from the `ESP-ROM:`/`rst:` lines to the end, observe 10 s more, tap one
+UI tile, and paste the full text back.
+
+Pass = every line appears once, in this order, with **no** reset loop:
+
+```text
+[BOOT] start
+[DISP] backlight ON
+[DISP] gfx->begin()
+[TOUCH] probing SDA=19 SCL=45
+[TOUCH] GT911 ready at 0x5D        (0x14 also acceptable; an ERROR line = fail)
+[DISP] gfx ready
+[BOOT] display init done
+[SD] SPI.begin sck=48 miso=41 mosi=47 cs=42
+[SD] SD.begin=0 or 1               (0 is acceptable here if no card inserted; Sweep 4 retests)
+[BOOT] sdReady=0 or 1              (must match SD.begin)
+[BOOT] sensor init done            (note: does NOT prove the AS7343 responded — see Sweep 6)
+[BOOT] UI built
+[BOOT] WiFi AP up
+[BOOT] WebServer up
+[BOOT] BLE up - READY
+```
+
+Do **not** chase the `=== Belema Chemistry Analyzer … ===` banner,
+`[WiFi] AP: …`, or `[SYSTEM] Ready` lines on COM4: the sketch prints those
+on USB-OTG `Serial`, which is invisible on the CH340 port with the required
+`USBMode=default` build. Never enable CDC/HWCDC to see them (GPIO19/touch).
+
+Fail guides: log stops after `[BOOT] start` → display-init hang, check
+`docs/HARDWARE.md` pins/timing; `[TOUCH] ERROR: no GT911…` → board was built
+with `USBMode=hwcdc`/`CDCOnBoot=cdc` or SDA/SCL changed — rebuild with the
+FQBN above; repeated `rst:0x8 (TG1WDT_SYS_RST)` → `setup()` hangs/crashes,
+prime suspect a pin conflict (e.g. an old build with SD on GPIO26) — confirm
+the flashed binary is this sketch, then report the exact stop line.
 
 Fail guides: blank screen + watchdog loop → pin/setup hang, check
 `docs/HARDWARE.md` invariants; touch not found → `USBMode=default` check;
@@ -205,7 +274,7 @@ Note: the API has no authentication (HANDOFF §6d open issue) — bench AP only.
 | Sweep | Tasks | Status |
 | --- | --- | --- |
 | 0 Baseline/hygiene | S0-1…S0-3 | ◐ agent side done 2026-12-24 (S0-2 verified); lab S0-1/S0-3 pending |
-| 1 Compile/upload/boot | S1-1…S1-3 | ☐ |
+| 1 Compile/upload/boot | S1-1…S1-3 | ◐ runbook ready 2026-12-24; awaiting lab evidence |
 | 2 Visual pass | S2-1…S2-2 | ☐ |
 | 3 Touch/keyboards | S3-1…S3-4 | ☐ |
 | 4 SD/persistence | S4-1…S4-4 | ☐ |
