@@ -34,6 +34,7 @@ references live in `docs/`.
 | `docs/HARDWARE.md` | Pin map, bus conflicts, panel/touch/sensor timing and init details. | Any pin, peripheral or board-config change. |
 | `docs/UI.md` | LVGL theme, helpers, screen layouts, keyboards, memory notes. | Any UI/theme/screen/widget change. |
 | `docs/SWEEP.md` | Concrete bench-verification sweeps (tasks, owners, pass evidence) for the handoff. | Sweep scope, order, or pass criteria change. |
+| `docs/DEVICE-TODO.md` | Lab-PC/device-only items the cloud agent cannot do (compile/flash/photos/SD/sensor bench/hardware), to execute later on the ESP. | Item added, evidence returned, or item closed. |
 
 **Working with Markdown (team rule):**
 

@@ -152,16 +152,45 @@ nothing on COM4 → diagnostics must be `Serial0`, not `Serial` (USB-OTG).
 
 ## Sweep 2 — Visual pass, screen by screen (480×480)
 
-Photo each screen; check for clipping, overlap, contrast, header (60 px),
-side margins, and every touch target ≥ 44 px. Log defects as `V-01, V-02, …`.
+**Status: [NOT RUN — deferred to device, see `docs/DEVICE-TODO.md` D-S2].**
+Agent-side preparation below is complete (2026-12-24); the photos themselves
+require the panel. Do not mark any screen verified from this document alone.
 
-Screens: Home · Select Assay · Patient · Patient + keyboard · Calibration ·
-QC · QC + number keyboard · Log · Result · Panel Builder · Panel Report.
+Photo protocol (Owner): board powered and booted to Home first (Sweep 1
+trace clean); camera straight-on, screen filling the frame, no glare;
+one photo per state, named `S2-<screen>.jpg` (keyboards: `S2-patient-kb.jpg`,
+`S2-qc-kb.jpg`). Note every defect as `V-<n>` + screen + element (e.g.
+`V-03 Home: status line clipped`). No code edits during the sweep itself —
+fixes are separate focused commits after Agent reviews the set.
+
+Global checks on **every** screen: dark background with readable contrast;
+60 px header with title + teal subtitle, nothing clipped at the 480 px edges;
+14–16 px side margins respected; bottom buttons fully on-screen; text wraps
+instead of overflowing its card; list scrollbars visible where lists scroll.
+
+| Screen (photo) | Concrete checks |
+| --- | --- |
+| Home | Long title “Belema Chemistry Analyzer” not clipped; status card (452×96): assay line (20 px), patient line (16 px), status line (12 px) never overlap — try the long “Panel is empty…” status text; six tiles (Assay/Patient/Panel/Calib/QC/Log) with accent strips and subtitles; Blank/Standard/Sample/Run Panel buttons (220×62) fully inside the right edge |
+| Select Assay | 452×324 list: first rows readable, scroll to the last assays (CO2 rows) without clipping; row tap highlight visible (Sweep 3 confirms action); Back button |
+| Patient | Card + textarea placeholder `e.g. PAT-001`; hint text wraps fully (3 lines) clear of Back; Save/Cancel (218×60) |
+| Calibration | Status card text wraps; Blank/Standard buttons (218×84); hint text (2–3 lines) not covered by the Back button |
+| QC | Pill info line; Target (266 px) + SD (176 px) fields level with each other; Set L1–L3 row (42 px high — note if taps feel cramped vs the 44 px guideline) and Run L1–L3 row (46 px); QC list below not clipped |
+| Log | List shows latest entries or its empty state without blank-screen confusion; scroll if >1 page |
+| Result | Value in Montserrat 32 fits the card (try a 3-digit value from Sweep 5); unit, `Reference: …` line, and status pill all readable, nothing collides; Done button full-width at bottom. **Dependency:** first real content photo needs a Sample run (S5-1) — until then record “placeholder only” |
+| Panel Builder | Pill shows the panel count text; list rows fit; Back button |
+| Panel Report | Empty state first (`S2-report-empty.jpg`), content photo after S5-4 (`S2-report-run.jpg`) |
+| Patient + keyboard (`kb_patient`, text) | Keyboard (464×224, bottom) does not hide the textarea/cursor; keys legible; READY saves + returns Home, CANCEL discards (interaction proof in Sweep 3) |
+| QC + keyboard (`kb_qc`, number) | Number keys only as expected; both Target and SD fields reachable (tap each); focused field still visible above the keyboard; Set/Run rows may be covered while typing — note whether any essential control is unreachable |
 
 | ID | Task | Who | Pass evidence |
 | --- | --- | --- | --- |
-| S2-1 | Home, Select Assay, Calibration, Log, Result, Panel Report (no keyboard) | Owner photos → Agent defect list | Photo set + defect IDs |
-| S2-2 | Patient and QC screens with keyboard hidden **and** shown (fields still visible while typing?) | Owner photos → Agent | Photo set + defect IDs |
+| S2-1 | Photos: Home, Select Assay, Calibration, Log, Panel Report (empty) — keyboard hidden | Owner photos → Agent defect list | Photo set + defect IDs |
+| S2-2 | Photos: Patient and QC with keyboard hidden **and** shown (fields still visible while typing?) | Owner photos → Agent | Photo set + defect IDs |
+| S2-3 | Content photos after Sweep 5: Result with a real value, Panel Report after a panel run | Owner (with S5) | `S2-result-run.jpg`, `S2-report-run.jpg` |
+
+Pass = all S2-1/S2-2 photos received, every screen checked against the table
+above, defects logged with IDs, and `STATUS.md` updated by Agent. A screen
+with a logged defect is “photographed, fix pending” — not passed.
 
 ## Sweep 3 — Touch and keyboard interaction
 
@@ -274,8 +303,8 @@ Note: the API has no authentication (HANDOFF §6d open issue) — bench AP only.
 | Sweep | Tasks | Status |
 | --- | --- | --- |
 | 0 Baseline/hygiene | S0-1…S0-3 | ◐ agent side done 2026-12-24 (S0-2 verified); lab S0-1/S0-3 pending |
-| 1 Compile/upload/boot | S1-1…S1-3 | ◐ runbook ready 2026-12-24; awaiting lab evidence |
-| 2 Visual pass | S2-1…S2-2 | ☐ |
+| 1 Compile/upload/boot | S1-1…S1-3 | ◐ deferred to device (`DEVICE-TODO.md` D-S1-1…D-S1-3); runbook ready |
+| 2 Visual pass | S2-1…S2-3 | ◐ checklist prepared 2026-12-24; photos deferred to device (D-S2) |
 | 3 Touch/keyboards | S3-1…S3-4 | ☐ |
 | 4 SD/persistence | S4-1…S4-4 | ☐ |
 | 5 Workflow smoke | S5-1…S5-5 (+S5-6a… per assay) | ☐ |

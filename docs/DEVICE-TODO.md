@@ -1,0 +1,65 @@
+# Device TODO — work only the lab PC / ESP32 can do
+
+_Last updated: 2026-12-24. Companion to `docs/SWEEP.md` (the plan) and
+`docs/STATUS.md` (the evidence log)._
+
+## Why this file exists
+
+The cloud agent can edit this repository, review code, compute statistics
+from returned data, and prepare scripts/checklists — but it **cannot**
+access the lab Windows PC, the Arduino IDE, the CH340 COM port, the ESP32
+panel (camera/display/touch), microSD card, cuvettes/standards, or any
+attached hardware. Everything in that category is parked here so it is
+never silently dropped: work proceeds on paper/code now, and each item
+below is executed later on the device, in sweep order.
+
+Owners: **Owner** = human at the lab PC / bench. **Agent** = cloud agent
+(reviews returned evidence, updates `docs/STATUS.md`, ticks `docs/SWEEP.md`).
+
+Return format for every item: paste the text evidence (compile tails, boot
+logs, HTTP responses, file excerpts) or attach photos with the file names
+given in `docs/SWEEP.md`. One item at a time is fine — partial evidence is
+useful; Agent records verdicts in `docs/STATUS.md` and ticks the tracker.
+
+## Blocked-on-device items, in execution order
+
+| ID | Sweep task | Exact action (detail in `docs/SWEEP.md`) | Evidence to return | Blocks |
+| --- | --- | --- | --- | --- |
+| D-S0-1 | S0-1 lab sync | In the lab repo folder (`…\projects\chemistry_analyser\chemistry_test\`): `git pull origin main`, confirm `git log --oneline -1` shows `1cad5e7` (or newer `main`); stop opening the old `chemistry_analyser.ino` | `git log --oneline -1` output | Everything (proves the right sketch is being built) |
+| D-S0-3 | S0-3 IDE Tools | Open only `chemistry_test.ino`; tick every row of the S0-3 mapping table. Critical: USB Mode = USB-OTG (TinyUSB), CDC On Boot = Disabled, Partition = 8M with spiffs (3MB APP), Flash = 16MB, PSRAM = OPI | Tools-menu screenshot(s), or “tick-list done” + any option you could not find | S1 (wrong USB mode breaks touch) |
+| D-S1-1 | S1-1 compile | PowerShell block in SWEEP §Sweep 1: `arduino-cli compile --fqbn <AGENTS FQBN> --build-path build .` | Compile tail incl. `Sketch uses …` and `Global variables use …` lines | S1-2, S1-3 |
+| D-S1-2 | S1-2 upload | Same block, second command with `--upload -p COM4` (Serial Monitor closed, one build at a time) | Upload tail incl. `Hash of data verified.` | S1-3 |
+| D-S1-3 | S1-3 boot trace | Serial0/COM4 @115200 open **before** pressing RST; capture reset → `[BOOT] BLE up - READY`, observe 10 s, tap one tile (`[TOUCH] PRESS …`) | Full boot-log text | Sweeps 2–5 (nothing visual can be judged on an unproven boot) |
+| D-S2 | Sweep 2 photos | Straight-on photos per SWEEP §Sweep 2: 9 screens + Patient/QC keyboards shown (`S2-<screen>.jpg`); Result/Panel Report may be marked “deferred to S5” for their first content photos | Photo set + defect IDs you noticed (`V-xx`) | Code fixes for layout; Sweep 3 can still run |
+| D-S3 | Sweep 3 touch/input | Corner/edge taps vs `[TOUCH] PRESS` logs; patient save/cancel; QC number entry incl. empty/huge input | Serial excerpts + checklist result per task | Sweep 5 workflow confidence |
+| D-S4 | Sweep 4 SD | Insert FAT32 card → `SD.begin=1`; produce all four files; reboot persistence; reboot with no card | Boot excerpts + card file listing (names/sizes) + excerpts of the 4 files | Calibration/QC persistence claims |
+| D-S5 | Sweep 5 workflows | Bench flows with water/standards only: Urea endpoint, AST kinetic, Creatinine 177 standard (+same standard as sample), Panel, QC Westgard | Result values/photos, log rows, `calibration.json`/`qc.json`/`reports.csv` excerpts, step timings | Sweep 6 baselines; any assay-table trust |
+| D-S6 | Sweep 6 sensor bench | Blank/standard readings per SWEEP S6-1…S6-4 (incl. 10× repeatability, 15-min drift) | Raw reading tables (Agent computes mean/SD/CV) | Epic A assay registry decisions |
+| D-S7 | Sweep 7 heap | Record heap at the listed states (needs S7-0 logging build first if pursued); 10-min soak | Heap readings + soak log | Any “add more UI” work |
+| D-S8 | Sweep 8 API | Join the `Belema Chemistry Analyzer` AP; request `/status`, `/setBlank`, `/calculate?wavelength=515`, `/assays` | Raw response text + status codes (bench AP only — no auth yet) | HANDOFF Phase 2 sign-off |
+| D-S9 | Sweep 9 calibration rules | Standard success/repeat/failure file checks per SWEEP S9-1/S9-2 | `calibration.json` before/after excerpts | Epic B storage design |
+
+## Physical / procurement items (cannot be done from the cloud at all)
+
+| ID | Item | Notes |
+| --- | --- | --- |
+| D-H1 | DS3231 RTC module + coin cell | Epic B hardware; shares sensor I²C (SDA 2/SCL 1). Buy/wire on the bench, then Agent adds firmware. |
+| D-H2 | Suction/sipper hardware | **Owner decision gate first** (sipper-only vs. dispensing+mixing, HANDOFF §6b/§6d): flow cell, pump + I²C motor driver, waste bottle, separate motor power. No firmware until the design is chosen. |
+| D-H3 | Reference-analyser access for method comparison | Epic F gate before any patient use; needs standards/samples protocol agreed with the owner/lab. |
+
+## Explicitly not blocked (Agent continues these meanwhile)
+
+- Sweep planning, checklists, and code review against `AGENTS.md` invariants.
+- Code changes for defects found by *reading* the current source (each as its
+  own focused commit + `docs/STATUS.md` update, marked **[UNVERIFIED]** until
+  a DEVICE-TODO item re-tests it on hardware).
+- Statistics (Sweep 6 CVs, recovery %) computed from Owner-returned readings.
+- GitHub hygiene: PRs, closing superseded PRs, keeping this file's tracker
+  and `docs/SWEEP.md` in sync.
+
+## Close-out rule
+
+An item leaves this file only when its evidence is pasted/attached, Agent
+records the verdict in `docs/STATUS.md`, and the matching row in
+`docs/SWEEP.md`'s master tracker is ticked. Until then it stays listed here
+as **[UNVERIFIED]** on the device — plan progress does not imply bench proof.

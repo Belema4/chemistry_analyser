@@ -20,6 +20,7 @@ Bluetooth interfaces for external tools.
 | [`docs/HARDWARE.md`](docs/HARDWARE.md) | Pin map, bus conflicts, display/touch/sensor/SD details |
 | [`docs/UI.md`](docs/UI.md) | LVGL theme palette, helpers, screens, keyboards, memory notes |
 | [`docs/SWEEP.md`](docs/SWEEP.md) | Concrete bench-verification sweep tasks and pass criteria |
+| [`docs/DEVICE-TODO.md`](docs/DEVICE-TODO.md) | Lab-PC/device-only tasks to run later on the ESP32 hardware |
 
 ## Repository layout
 
