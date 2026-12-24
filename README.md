@@ -1,34 +1,45 @@
-# Chemistry Analyser
+# Belema Chemistry Analyzer
 
-Standalone firmware for a benchtop chemistry analyser built around the
-Guition ESP32-4848S040C (ESP32-S3, ST7701S 480×480 RGB display, GT911
-touch controller). The firmware (`chemistry_analyser.ino`, v6.0, adapted
-to LVGL v9.6) drives an AS7343 spectral sensor to measure endpoint and
-kinetic colorimetric assays, and presents results on a touch UI with
-Wi-Fi and Bluetooth interfaces for external tools.
+Standalone firmware for a benchtop chemistry analyzer built around the
+Guition ESP32-4848S040C / XH-S3E (ESP32-S3, ST7701S 480×480 RGB display,
+GT911 touch controller). The firmware (`chemistry_test.ino`, v6.0, LVGL
+v9.6) drives an AS7343 spectral sensor to measure endpoint and kinetic
+colorimetric assays, and presents results on a touch UI with Wi-Fi and
+Bluetooth interfaces for external tools.
 
-> This README previously contained only the project title. This change is
-> documentation-only — no firmware behaviour is modified.
+> **Working on this repo?** Read [`AGENTS.md`](AGENTS.md) first — it is the
+> engineering contract (invariants, pin map, build/flash commands, docs
+> workflow). Live verification state is in [`docs/STATUS.md`](docs/STATUS.md).
+
+## Documentation map
+
+| File | Contents |
+| --- | --- |
+| [`AGENTS.md`](AGENTS.md) | Engineering rules, invariants, FQBN, verification checklist |
+| [`docs/STATUS.md`](docs/STATUS.md) | What is verified vs not flashed, known issues, next steps |
+| [`docs/HARDWARE.md`](docs/HARDWARE.md) | Pin map, bus conflicts, display/touch/sensor/SD details |
+| [`docs/UI.md`](docs/UI.md) | LVGL theme palette, helpers, screens, keyboards, memory notes |
 
 ## Repository layout
 
 | Path                  | Description                                                                 |
 | --------------------- | --------------------------------------------------------------------------- |
-| `chemistry_analyser.ino` | Full standalone firmware (sensor, maths, storage, QC, UI, HTTP/BLE)     |
-| `lv_conf.h`           | LVGL v9.6.1 configuration used by the firmware                            |
-| `models/model.scad`   | OpenSCAD source for the BELEMA V35 enclosure / cuvette-holder assembly    |
+| `chemistry_test.ino`  | Full standalone firmware (sensor, maths, storage, QC, UI, HTTP/BLE)         |
+| `lv_conf.h`           | LVGL v9.6.1 configuration used by the firmware                               |
+| `models/model.scad`   | OpenSCAD source for the BELEMA V35 enclosure / cuvette-holder assembly       |
+| `docs/`               | Status, hardware and UI reference docs                                       |
 
 ## Hardware
 
-- **Main board:** Guition ESP32-4848S040C (ESP32-S3)
+- **Main board:** Guition ESP32-4848S040C / XH-S3E (ESP32-S3, 8 MB OPI PSRAM, 16 MB flash)
 - **Display:** ST7701S, 480×480 RGB, with GT911 capacitive touch
 - **Sensor:** Adafruit AS7343 spectral sensor (I²C, GPIO 2/1)
-- **Storage:** SD card over SPI — calibrations, QC data, measurement and
-  report logs (see below)
+- **Storage:** microSD over SPI on the onboard slot (CS=42, MOSI=47, MISO=41,
+  SCK=48) — calibrations, QC data, measurement and report logs
 - **Connectivity:** Wi-Fi access point and BLE peripheral
 
-Pin assignments for the sensor, SD card, display, and touch controller are
-documented at the top of `chemistry_analyser.ino` (section 1, “PINS”).
+Pin assignments are documented in [`docs/HARDWARE.md`](docs/HARDWARE.md) and at
+the top of `chemistry_test.ino` (section 1, “PINS”).
 
 ## Features
 
@@ -44,8 +55,9 @@ documented at the top of `chemistry_analyser.ino` (section 1, “PINS”).
 - **Quality control** with Westgard rules applied to multi-level QC entries.
 - **Panels** — run a group of assays for one patient ID and keep the combined
   result as a report.
-- **Touch UI (LVGL v9)** — home, assay, patient, calibration, result, QC,
-  log, panel, and report screens.
+- **Touch UI (LVGL v9, dark theme)** — home, assay, patient, calibration, QC,
+  log, result, panel, and report screens with card/tile layout and on-screen
+  keyboards for patient ID and QC numeric entry (see [`docs/UI.md`](docs/UI.md)).
 - **HTTP API** on the device's Wi-Fi AP: `/status`, `/calculate`,
   `/setBlank`, and `/assays`.
 - **BLE interface** (Nordic-UART-style service
@@ -72,7 +84,9 @@ documented at the top of `chemistry_analyser.ino` (section 1, “PINS”).
    - `Arduino_GFX_Library` (display)
    - `Adafruit AS7343` (sensor)
    - `ArduinoJson`
-3. Open `chemistry_analyser.ino` and upload to the board.
+3. Open `chemistry_test.ino` and upload to the board. Exact FQBN (keep
+   `USBMode=default,CDCOnBoot=default` so GPIO19 stays free for touch) and CLI
+   examples are in [`AGENTS.md`](AGENTS.md#5-build-flash-and-monitor).
 
 ## Troubleshooting
 
@@ -129,9 +143,13 @@ mounts are defined at the top of the file.
 
 ## Notes
 
-- The firmware starts a Wi-Fi AP named `Chemistry Analyzer`. The AP
-  password is set in `chemistry_analyser.ino` (`AP_PASSWORD`) — change it
-  before deploying a device anywhere beyond a bench test.
+- The firmware starts a Wi-Fi AP named `Belema Chemistry Analyzer` and
+  advertises the same BLE name. The AP password is set in
+  `chemistry_test.ino` (`AP_PASSWORD`) — change it before deploying a device
+  anywhere beyond a bench test.
+- The current dark UI redesign and on-screen keyboards compile cleanly but
+  have not yet been flashed or visually verified on the panel; see
+  [`docs/STATUS.md`](docs/STATUS.md) for the live checklist.
 - Assay wavelengths, reference ranges, and calibration constants live in
   the `ASSAYS[]` table in the firmware; verify them against your reagents
   and standards before relying on results.

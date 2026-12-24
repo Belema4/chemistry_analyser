@@ -1,0 +1,76 @@
+# Status — Belema Chemistry Analyzer firmware
+
+_Last updated: 2026-12-24 (commit `2cd1708`, main)_
+
+Legend: **[VERIFIED]** = backed by compiler output, uploaded build, or captured serial
+log. **[NOT FLASHED]** = compiled but not yet exercised on the device.
+**[UNVERIFIED]** = assumed/not yet tested.
+
+## Snapshot
+
+| Area | State | Evidence |
+| --- | --- | --- |
+| Current source compiles | **[VERIFIED]** | `arduino-cli compile` (FQBN in `AGENTS.md`): flash `1,722,667` bytes (51% of `3,342,336`); globals `204,504` bytes (62% of `327,680`), `123,176` bytes left for runtime heap/local variables. |
+| Display + touch bring-up | **[VERIFIED]** | Pre-redesign build (`chem_build10`) uploaded to COM4, booted past `[DISP] gfx ready` and `[TOUCH] GT911 ready at 0x5D`; touch presses printed `[TOUCH] PRESS x=.. y=..`. |
+| Device branding | **[VERIFIED]** | AP SSID / BLE name / boot banner now read `Belema Chemistry Analyzer`. |
+| SD pin remap | **[VERIFIED (no card)]** | `[SD] SPI.begin sck=48 miso=41 mosi=47 cs=42`, `[SD] SD.begin=0` — no card/failure at last boot; GPIO26 removed. Needs a real FAT32 card to confirm `SD.begin=1`. |
+| Dark LVGL UI redesign (`2cd1708`) | **[NOT FLASHED]** | Compiles cleanly; not yet uploaded or viewed on the 480×480 panel. |
+| On-screen keyboards (`kb_patient`, `kb_qc`) | **[NOT FLASHED]** | Present in source, compile clean; not tapped on device. |
+| Creatinine 177 standard end-to-end | **[UNVERIFIED]** | Code uses `(A120 - A30)test / (A120 - A30)std * 177` with `stdActivity = 177.0` and `stdDeltaA = 0.010`; needs a calibrated standard on SD to produce results. |
+
+## What changed in the last handoff (`2cd1708`)
+
+- Sketch renamed `chemistry_analyser.ino` → `chemistry_test.ino` (folder/sketch name match).
+- Rebranded title, AP SSID, BLE name, boot banner.
+- SD moved from GPIO33/25/26/27 to onboard slot CS=42, MOSI=47, MISO=41, SCK=48
+  (GPIO26 was conflicting with OPI PSRAM CS). SD init runs after display init at 1 MHz.
+- GT911 touch fixed: `Wire1`, SDA=19, SCL=45, point parsing little-endian per axis, 0–479
+  bounds check, press-transition-only debug log.
+- LVGL v9.6 upgrade with `lv_tick_inc()` in `loop()`.
+- Dark theme + shared UI helpers; all screens rebuilt with cards, pills, tiles, lists,
+  and textareas; dark soft keyboard on Patient (text) and QC (number) screens.
+- `lv_conf.h`: dark default theme, Montserrat 12/14/16/18/20/24/28/32 enabled,
+  `LV_MEM_SIZE = 128 KB`, `LV_USE_KEYBOARD = 1`.
+
+## Known issues / risks
+
+1. **UI not yet visually verified** on the panel — spacing, clipping, contrast, keyboard
+   overlap and touch targets need a first-flash layout pass.
+2. **Runtime heap is tight**: ~123 KB free after static globals; Wi-Fi AP + BLE +
+   LVGL allocator all come from it. If allocation fails or the board resets when opening
+   screens, reduce `LV_MEM_SIZE` to 96 KB or trim resident screens/objects. Measure with
+   `lv_mem_monitor()`.
+3. **Kinetic assays block the UI** for 30–120 s (`delay()` inside `runKinetic`):
+   creatinine 30 s + 90 s, CO₂ 60 s + 60 s, other kinetics 60 s. Touch/animations stall
+   until done; not a crash.
+4. **SD card not yet detected** in boot trace (`SD.begin=0`). Check card is FAT32, seated,
+   and wiring on 42/47/41/48. Without SD, calibration/QC/logs/reports do not persist.
+5. **Mode-specific deadlocks to avoid**: native USB CDC (`USBMode=hwcdc`/`CDCOnBoot=cdc`)
+   claims GPIO19 (touch SDA). Keep `USBMode=default,CDCOnBoot=default`.
+6. **`Serial` is USB-OTG** and invisible on COM4; all boot diagnostics must use `Serial0`.
+7. **Assay table sanity**: `tbili`/`dbili` carry placeholder fields (`stdAbs`/`stdConc` =
+   0, hardcoded factors 185/246 used); `co2_end` has `stdAbs=0`; verify assay table
+   values against reagents before trusting results.
+
+## Next steps (in order)
+
+1. Compile + upload `2cd1708` to COM4; capture UART0 boot trace; confirm `[BOOT] BLE up - READY`
+   and no `TG1WDT_SYS_RST` loop.
+2. Visual pass on every screen at 480×480: Home, Select Assay, Patient (+ keyboard),
+   Calibration, QC (+ number keyboard), Log, Result, Panel Builder, Panel Report.
+3. Interaction pass: tile navigation, patient save/cancel, QC set targets + run level,
+   blank + standard, sample → result → done, panel add/remove + run panel.
+4. Insert FAT32 card; verify `[SD] SD.begin=1` and persistence of `/calibration.json`,
+   `/qc.json`, `/measurements.csv`, `/reports.csv` across reboot.
+5. Recalibrate creatinine with 177 µmol/L standard; measure and compare.
+6. Monitor heap (`lv_mem_monitor()`, `ESP.getFreeHeap()`) with Wi-Fi + BLE connected.
+7. Backlog: non-blocking progress UI for kinetic runs; Levey-Jennings chart; status
+   indicator for SD/touch/calibration on screen.
+
+## Verification log
+
+| Date | Action | Result |
+| --- | --- | --- |
+| 2026-12-24 | `arduino-cli compile` FQBN (see `AGENTS.md`), `chemistry_test/` at `2cd1708` | Pass: flash 1,722,667 B (51%), globals 204,504 B (62%). |
+| earlier | Upload `chem_build10` (pre-redesign), monitor COM4 | Booted to `[BOOT] BLE up - READY`; `SD.begin=0`; GT911 at 0x5D; touch presses logged. |
+| earlier | Touch + SD pin fixes flashed | Touch working; SD pins 42/47/41/48 initialized after display; no watchdog loop. |
