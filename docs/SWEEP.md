@@ -896,12 +896,163 @@ mismatch is logged with its consumer impact.
 
 ## Sweep 9 — Calibration/QC integrity rules (HANDOFF §6c)
 
-| ID | Task | Who | Pass evidence |
-| --- | --- | --- | --- |
-| S9-1 | Successful standard run → `calibration.json` updated, `calibrated=true` (code already auto-saves) | Owner | File excerpt before/after |
-| S9-2 | Repeat standard → stored value replaced; interrupted/failed standard → previous value **kept** (define “failed” with Agent first — today the code saves unconditionally after reading) | Owner + Agent | File excerpts |
-| S9-3 | Calibration date shown on the Calibration screen and stored in `calibration.json` — **not implemented today** (no date field); log as Epic B task, do not mark pass | Agent (defer) | Defect/task ID recorded |
-| S9-4 | Wavelength rule: editable per assay, stored with calibration, >15 nm from nearest AS7343 channel blocked until approved (approval recorded with date/wavelengths) — **not implemented today**; record current nearest-channel distances per assay as input to Epic B | Agent computes from `ASSAYS[]` | Distance table |
+**Status: [NOT RUN — deferred to device, see `docs/DEVICE-TODO.md` D-S9].**
+
+HANDOFF §6c confirmed rules under test: (1) Wi-Fi password changeable,
+stored, 8+ chars (default kept); (2) AST/ALT colorimetric stay **blocked**
+until owner-created lookup tables + reference range exist on device;
+(3) standards auto-store after a successful run and are reused; a repeat
+replaces the stored value, **a failed one does not**; show the calibration
+date; (4) reagent wavelength >15 nm from the nearest AS7343 channel →
+test blocked until approved, approval recorded with date/wavelength/
+channel (proposed: wavelength change clears approval + stored standard).
+
+Code audit (2026-12-24): auto-store ✓ and replace ✓ are implemented;
+failed-guard ✗ (`performStandardCalibration()` saves unconditionally, no
+validity check on the reading); dates ✗ (no date field anywhere in
+`calibration.json` or `qc.json`, and no wall clock — no RTC fitted);
+wavelength edit/approval ✗ (`ASSAYS[]` wavelengths are compile-time
+constants, zero writes in firmware); uncalibrated results still compute
+from table defaults with no calibration-state marking on the Result
+screen. Bench role here is demonstration + evidence; **every probe is
+reversible** — S9-0 backs both JSON files up to the PC first and S9-9
+restores them. Water/standards only. "Failed" is defined for this sweep
+as: **F1** = Standard tapped with no blank set (absorbance reads 0.0);
+**F2** = Standard read on an empty holder with blank set (near-zero but
+>0 absorbance). Owner may add F3 (interrupted kinetic standard) if wished.
+
+### S9-0 Backup + baseline (first; power off for file operations)
+
+Power off → SD card to PC → copy `calibration.json` and `qc.json` into a
+PC folder `s9-backup-<date>/`. Paste both files (excerpts acceptable if
+each shows: one full assay object e.g. `urea`, `blankSet`, `blankRaw`
+length — for QC the `sodium` L1 object). Confirm the calibration paste
+shows **28 assay objects** + `blankRaw[18]` (the save doc is 2048 B —
+missing tail assays would be noted at close-out). Paste `/assays`
+`calibrated` flags as baseline; photograph the Cal screen as found.
+
+### S9-1 Successful standard auto-stores and is reused (expected PASS)
+
+Urea: Blank → Standard → file excerpt after (expect `stdAbs>0`,
+`stdConc 7.14`, `calibrated:true`; Agent compares with Sweep 5 numbers).
+Sample with the same standard as sample: recovery ≈7.14 proves the
+*stored* values are reused. Reboot: still calibrated (Sweep 4
+persistence). Evidence: before/after excerpts + result value/photo.
+
+### S9-2 Repeat replaces (expected PASS on replace; no audit trail)
+
+Tap Standard with a 50%-diluted developed standard: file `stdAbs` should
+≈halve (Agent verifies). Full-strength standard as Sample then reads
+≈2× `stdConc` (Agent computes). No confirmation prompt and no history or
+date in the file — replace-without-audit-trail noted (feeds `K-01`).
+Re-run the proper S9-1 standard afterwards to restore sane calibration
+before S9-3.
+
+### S9-3 Failed standard destroys the stored calibration (expected FAIL → K-02)
+
+**F1:** power off, rename `calibration.json` on the PC, reboot (confirm
+`/status` → `blank:false`), seat the urea standard cuvette, tap
+**Standard before Blank**. Then Blank (water), then Sample. Expected per
+code: file now holds urea `stdAbs=0.0` with `calibrated:true` (paste
+it); the Sample result silently falls back to table defaults (3.3/7.14 —
+Agent proves this from the recovery maths vs S9-1), while the Cal screen
+still announces "Standard calibrated". The prior good calibration is
+gone from the device until S9-9 restore — that *is* the defect
+demonstration (HANDOFF: a failed repeat must not replace).
+**F2 (optional):** with blank set, tap Standard with an empty holder →
+small-but->0 `stdAbs` gets *used* (no fallback) → Sample wildly wrong
+(Agent computes). Photograph screen text at each step.
+
+### S9-4 Calibration/QC dates — absent (expected FAIL → K-01)
+
+Evidence is already in hand from S9-0/S9-3 pastes: neither schema has any
+date field (calibration per-assay objects carry only the six numeric/
+boolean fields; QC targets/entries likewise, entry `ts` = `millis()`
+uptime that restarts at each boot — visible across the S9-3 reboots).
+Photograph the Cal screen: no date or per-assay state, only generic
+labels. With no RTC fitted (D-H1) the device cannot date anything even
+if the schema grew a field — expiry enforcement is impossible today.
+Defect `K-01` (calibration date + QC dates; Epic B), never a pass.
+
+### S9-5 Defaults are not calibrations — but results don't say so (expected FAIL → K-03)
+
+With `calibration.json` renamed away and rebooted: paste `/assays`
+(expect `calibrated:false` ×28), photograph the Cal screen, run Urea
+Sample (standard as sample): a numeric result still appears, computed
+from table defaults (Agent verifies the maths ≈7.14-path). Photograph
+the Result screen: no "not calibrated"/"defaults" marking (status text
+is range-only). Note the asymmetry: the API exposes `calibrated:false`
+but UI users cannot tell. Defect `K-03` (UI side). Restore the file
+(power off) afterwards.
+
+### S9-6 Wavelength editing + >15 nm approval — absent (expected FAIL → K-04)
+
+Evidence: Cal screen photo (no wavelength displayed or editable anywhere;
+firmware audit: zero writes to `ASSAYS[].wavelength`); `/calculate`
+accepts arbitrary wavelengths and snaps silently with no approval
+concept (S8-3 evidence). Agent-computed distances from `ASSAYS[]`
+(physical centres per Adafruit AS7343 enum; last column **conditional**
+on Sweep 6 confirming the `R-01` predicted map):
+
+| Assay group | Nominal WL | Nominal nearest distance | If R-01 confirmed: physical channel read | Physical distance |
+| --- | --- | --- | --- | --- |
+| alp/ggt/amylase/co2 | 405 | 0 nm | FZ 450 | 45 nm |
+| sodium | 415 | 10 nm | FZ 450 | 35 nm |
+| potassium | 425 | 0 nm | FY 555 | 130 nm |
+| chloride | 450 | 0 nm | FXL 600 | 150 nm |
+| bicarbonate/urea | 475 | 0 nm | NIR 855 | 380 nm |
+| calcium/creatinine/co2_end | 515 | 0 nm | Clear (broadband) | n/a |
+| magnesium/phosphate/uric/lipase/dbili/tprotein | 550 | 0 nm | Clear (broadband) | n/a |
+| ast_color/alt_color | 555 | 0 nm | F2 425 | 130 nm |
+| tc/hdl/tg/tbili/haemoglobin | 600 | 0 nm | F3 475 | 125 nm |
+| albumin | 640 | 0 nm | F4 515 | 125 nm |
+| ast/alt | 690 | 0 nm | F6 640 | 50 nm |
+
+Reading: under the firmware's nominal belief every assay is ≤10 nm (no
+approvals needed); if S6-1 confirms the physical map, **every** assay
+exceeds 15 nm or reads broadband Clear — the approval workflow (Epic B)
+then becomes mandatory alongside the `R-01` fix. Defect `K-04`.
+
+### S9-7 AST/ALT colorimetric blocked-until-owner-tables rule (owner verdict)
+
+Run AST (Color) Sample with water (standard if stocked) and photograph
+the Result screen. Expected per code: a numeric result from the built-in
+`AST_TABLE` with code range "Up to 12" — i.e. **not blocked**. §6c says
+the test stays blocked until owner-created tables + range exist.
+**Owner to confirm:** are the in-code tables yours/approved? If yes,
+record the rule as satisfied by stored tables; if no, defect `K-05`
+(placeholder tables currently drive results).
+
+### S9-8 QC integrity observations
+
+Paste the `qc.json` sodium object (targets/`set` flags/`data`; confirm
+no set-date). After S9-2's recalibration, photograph the QC screen and
+paste the same `qc.json` excerpt: recalibration neither clears nor flags
+QC history (code-confirmed — separate files, no coupling). Owner decision
+for Epic B design: should recalibration force a QC rerun before results
+are trusted, and should QC targets carry dates? Record the decision;
+`K-06` only if the owner confirms a rule that is absent today.
+(Westgard behaviour itself is Sweep 5/S5-6.)
+
+### S9-9 Restore + verify (mandatory close)
+
+Power off → restore both files from `s9-backup-<date>/` → reboot → paste
+`/assays` flags and file excerpts matching the S9-0 baseline; confirm a
+normal Urea Sample behaves as in S9-1. Sweep 9 is not complete until the
+device is back to its pre-S9 calibration state.
+
+**Close-out rule table** (Agent completes; pass = on-device verdict per
+rule, gaps logged — never pass by default):
+
+| HANDOFF §6c rule | Verdict evidence | Defect if unmet |
+| --- | --- | --- |
+| Wi-Fi changeable + stored, 8+ chars, default kept | S8-6/S9-6 photos: no settings UI; password hardcoded | `K-07` → Epic B |
+| AST/ALT colorimetric blocked until owner tables | S9-7 + owner provenance verdict | `K-05` |
+| Standard auto-store + reuse | S9-1 file + recovery | — |
+| Successful repeat replaces | S9-2 file diff | — (audit trail → `K-01`) |
+| Failed standard keeps old value | S9-3 F1/F2 file excerpts | `K-02` |
+| Show calibration date | S9-4 schema + photos | `K-01` (cal + QC dates) |
+| >15 nm wavelength blocked + approval recorded | S9-6 table + photos | `K-04` |
 
 ## After the sweeps — gated epics (not started until Sweeps 1–5 pass)
 
@@ -932,7 +1083,7 @@ mismatch is logged with its consumer impact.
 | 1 Compile/upload/boot | S1-1…S1-3 | ◐ deferred to device (`DEVICE-TODO.md` D-S1-1…D-S1-3); runbook ready |
 | 2 Visual pass | S2-1…S2-3 | ◐ checklist prepared 2026-12-24; photos deferred to device (D-S2) |
 | 3 Touch/keyboards | S3-1…S3-6 | ◐ script prepared 2026-12-24; deferred to device (D-S3) |
-| 4 SD/persistence | S4-1…S4-4 | ☐ |
+| 4 SD/persistence | S4-1…S4-5 | ◐ script prepared 2026-12-24; deferred to device (D-S4) |
 | 5 Workflow smoke | S5-0…S5-7 | ◐ script prepared 2026-12-24; deferred to device (D-S5) |
 | 6 Sensor bench | S6-0…S6-5 | ◐ script prepared 2026-12-24; deferred to device (D-S6) |
 | 7 Heap/stability | S7-0…S7-5 | ◐ script prepared 2026-12-24; deferred to device (D-S7) |
