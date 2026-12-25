@@ -1,9 +1,10 @@
 # BELEMA Chemistry Analyzer: Handoff
 
-Status (chemistry_test_v2.zip): implemented in `chemistry_test.ino` (live kinetic
-graph with countdown, MANUAL/AUTO wavelength with 15 nm approval, three-point
-CO2 with replicates, app-compatible /setBlank and /calculate); compile
-verified, not flashed.
+Status (chemistry_test_v3.zip): NOT compiled or flashed. Owner photos of 25 Dec 2026 show the original
+firmware still on the device.
+v3 adds: patient age, sex, diagnosis and sample type (saved in *_v2.csv files); graph and countdown for
+endpoint tests (10 s read window) as well as kinetic; graph kept on each result until Next/Done.
+Graphs are not saved for later review.
 Done: live kinetic graph, MANUAL/AUTO wavelength with 15 nm approval, three-point CO2 with replicates,
 app-compatible /setBlank and /calculate.
 Not done: CO2 timed blank correction, manual time/absorbance points, calibration curve, Levey-Jennings and
@@ -16,7 +17,8 @@ Wi-Fi password setting, clock, suction. Approvals are stored without a date unti
 | `BELEMA_Chemistry_Analyzer_v8_6_...py` (KivyMD, about 9,440 lines) | Statement of intent |
 | `chemistry_test.ino` (ESP32-4848S040C, LVGL v9) | Original firmware |
 | `chemistry_test_upgraded.zip` | First pass: safety, non-blocking and navigation changes. Superseded |
-| `chemistry_test_v2.zip` | Current firmware. Implemented in `chemistry_test.ino`; compile verified, not flashed |
+| `chemistry_test_v2.zip` | Superseded |
+| `chemistry_test_v3.zip` | Current firmware. Not compiled or flashed |
 
 Review depth: assay definitions, main calculations, device protocol, creatinine timing and parts of QC were read.
 Reports, validation studies, most UI code and `emr_bridge` (not supplied) were not.
