@@ -45,16 +45,17 @@ jobs:
           arduino-cli core install esp32:esp32@3.3.12
           arduino-cli core list
 
-      - name: Install libraries (pinned tags; GFX/Unified Sensor track default branch, no tags published)
+      - name: Install libraries (pinned tags; Arduino_GFX tracks master, publishes no tags)
         run: |
           LIB="$HOME/Arduino/libraries"
           mkdir -p "$LIB"
           git clone --depth 1 --branch v9.6.1 https://github.com/lvgl/lvgl.git "$LIB/lvgl"
           git clone --depth 1 --branch v7.4.3 https://github.com/bblanchon/ArduinoJson.git "$LIB/ArduinoJson"
           git clone --depth 1 --branch 1.1.0 https://github.com/adafruit/Adafruit_AS7343.git "$LIB/Adafruit_AS7343"
-          git clone --depth 1 https://github.com/moononournation/Arduino_GFX_Library.git "$LIB/Arduino_GFX_Library"
+          # Repo is moononournation/Arduino_GFX (library name "GFX Library for Arduino").
+          git clone --depth 1 https://github.com/moononournation/Arduino_GFX.git "$LIB/Arduino_GFX_Library"
+          # AS7343 1.1.0 depends only on BusIO (its library.properties).
           git clone --depth 1 --branch 1.17.4 https://github.com/adafruit/Adafruit_BusIO.git "$LIB/Adafruit_BusIO"
-          git clone --depth 1 https://github.com/adafruit/Adafruit_Unified_Sensor.git "$LIB/Adafruit_Unified_Sensor"
           ls "$LIB"
 
       - name: Assemble sketch folder (Arduino requires folder name == sketch name)
