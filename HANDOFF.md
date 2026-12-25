@@ -11,8 +11,9 @@ Not done: CO2 timed blank correction, manual time/absorbance points, calibration
 trend graphs, serum blanks, unit conversion, derived tests, remaining assays, AST/ALT table entry,
 Wi-Fi password setting, clock, suction. Approvals are stored without a date until the clock is added.
 
-Candidate firmware: `chemistry_test_v7.ino` (v7.0, LVGL v9.6) is in the repo alongside `chemistry_test.ino` for
-compile/bench evaluation; the device still runs the original firmware (see status above).
+Candidate firmware: `candidates/chemistry_test_v7/chemistry_test_v7.ino` (v7.0, LVGL v9.6) is kept in its own
+sketch folder (not compiled with `chemistry_test.ino`; a sibling `.ino` in the sketch root breaks the
+build) for compile/bench evaluation; the device still runs the original firmware (see status above).
 
 ## 1. Sources
 | Source | Role |
@@ -22,7 +23,7 @@ compile/bench evaluation; the device still runs the original firmware (see statu
 | `chemistry_test_upgraded.zip` | First pass: safety, non-blocking and navigation changes. Superseded |
 | `chemistry_test_v2.zip` | Superseded |
 | `chemistry_test_v3.zip` | Current firmware. Not compiled or flashed |
-| `chemistry_test_v7.ino` | Candidate firmware v7.0 (LVGL v9.6): tick-based kinetics, live chart/countdown, NaN guard, editable per-assay kinetic timing (Calibration → Timing window, Preferences 'timing'). Committed alongside `chemistry_test.ino`; not compiled or flashed |
+| `candidates/chemistry_test_v7/chemistry_test_v7.ino` | Candidate firmware v7.0 (LVGL v9.6): tick-based kinetics, live chart/countdown, NaN guard, editable per-assay kinetic timing (Calibration → Timing window, Preferences 'timing'). Separate sketch folder (own `lv_conf.h` copy) so it does not collide with `chemistry_test.ino`; does not compile yet (see `docs/STATUS.md`) |
 
 Review depth: assay definitions, main calculations, device protocol, creatinine timing and parts of QC were read.
 Reports, validation studies, most UI code and `emr_bridge` (not supplied) were not.
