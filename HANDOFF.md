@@ -11,6 +11,9 @@ Not done: CO2 timed blank correction, manual time/absorbance points, calibration
 trend graphs, serum blanks, unit conversion, derived tests, remaining assays, AST/ALT table entry,
 Wi-Fi password setting, clock, suction. Approvals are stored without a date until the clock is added.
 
+Candidate firmware: `chemistry_test_v7.ino` (v7.0, LVGL v9.6) is in the repo alongside `chemistry_test.ino` for
+compile/bench evaluation; the device still runs the original firmware (see status above).
+
 ## 1. Sources
 | Source | Role |
 |---|---|
