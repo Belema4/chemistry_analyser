@@ -29,6 +29,11 @@ Candidate firmware: `candidates/chemistry_test_v7/chemistry_test_v7.ino` (v7.0, 
 sketch folder (not compiled with `chemistry_test.ino`; a sibling `.ino` in the sketch root breaks the
 build) for compile/bench evaluation; the device still runs the original firmware (see status above).
 
+Owner revision (25 Dec 2026, v6.zip lineage): sections 6f/6g below record the v4–v6 zip changes
+(chart recreated per test, patient name, *_v3.csv logs, no-signal rejection with blank/sample counts,
+v5/v6 result-display changes, open 0.0-results/lamp item). That zip lineage is not in this repo; the
+device status above (`chemistry_test.ino`, flashed) is the current repo firmware.
+
 ## 1. Sources
 | Source | Role |
 |---|---|
@@ -36,7 +41,8 @@ build) for compile/bench evaluation; the device still runs the original firmware
 | `chemistry_test.ino` (ESP32-4848S040C, LVGL v9) | Original firmware |
 | `chemistry_test_upgraded.zip` | First pass: safety, non-blocking and navigation changes. Superseded |
 | `chemistry_test_v2.zip` | Superseded |
-| `chemistry_test_v3.zip` | Current firmware. Not compiled or flashed |
+| `chemistry_test_v3.zip` to `v5.zip` | Superseded |
+| `chemistry_test_v6.zip` | Current firmware (zip lineage; not in this repo — see status above) |
 | `candidates/chemistry_test_v7/chemistry_test_v7.ino` | Candidate firmware v7.0 (LVGL v9.6): tick-based kinetics, live chart/countdown, NaN guard, editable per-assay kinetic timing (Calibration → Timing window, Preferences 'timing'). Separate sketch folder (own `lv_conf.h` copy) so it does not collide with `chemistry_test.ino`; does not compile yet (see `docs/STATUS.md`) |
 
 Review depth: assay definitions, main calculations, device protocol, creatinine timing and parts of QC were read.
@@ -132,6 +138,18 @@ motor power and common ground. Needs: flow cell in the light path, waste bottle,
 - Screen-started tests prompt for the cuvette; the app's `/setBlank` captures immediately.
 - Compile risk: `lv_chart` function names differ between LVGL 9 versions.
 - Bench check: AUTO may pick a turbid or icteric absorbance peak instead of the reaction peak.
+
+## 6f. v4 changes (25 Dec 2026)
+- Chart is deleted and recreated for each test (owner saw the old trace on the second test).
+- Patient name added; logs are now *_v3.csv.
+- No-signal readings are rejected, not saved, and show blank and sample counts.
+- Open: confirm the light source and cuvette arrangement; the firmware does not switch any lamp on.
+
+## 6g. v5 and v6 changes
+- v5: name, ID, age, sex and sample type shown on patient results and the last panel record.
+- v6: graph trace, border and glow coloured by wavelength; timed readings plotted in white.
+- Open: 0.0 results. Cause not yet found; confirm light source and cuvette arrangement using the
+  blank and sample counts shown on a rejected reading.
 
 ## 7. Phases and acceptance
 1. Compile and bench test the sensor: channel map, saturation, repeatability.
