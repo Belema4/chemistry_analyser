@@ -1,6 +1,6 @@
 # Status — Belema Chemistry Analyzer firmware
 
-_Last updated: 2026-12-25 (commit `7627ae9`, main)_
+_Last updated: 2026-12-25 (commit pending, main)_
 
 Legend: **[VERIFIED]** = backed by compiler output, uploaded build, or captured serial
 log. **[NOT FLASHED]** = compiled but not yet exercised on the device.
@@ -11,7 +11,8 @@ log. **[NOT FLASHED]** = compiled but not yet exercised on the device.
 | Area | State | Evidence |
 | --- | --- | --- |
 | Current source compiles | **[VERIFIED]** | `arduino-cli compile` (FQBN in `AGENTS.md`): flash `1,724,459` bytes (51% of `3,342,336`); globals `204,528` bytes (62% of `327,680`), `123,152` bytes left for runtime heap/local variables. |
-| Live kinetic analysis graph (`scr_analysis`) | **[VERIFIED]** | `arduino-cli compile` (FQBN in `AGENTS.md`): kinetic waits run through `waitForMs()` (LVGL-pumping loop, no blocking `delay()`); the `scr_analysis` overlay shows a header ("Analysis" / "Kinetic run in progress"), an elapsed-seconds countdown label and a scatter chart (X 0–120 s, Y 0–1000 in absorbance×100 units); points appended at each kinetic reading (creatinine 30/120 s, CO₂ 0/60/120 s, other kinetics 0 s/interval s). Not flashed on device. |
+| Live kinetic analysis graph (`scr_analysis`) | **[VERIFIED (uploaded; visual pending)]** | `arduino-cli compile` (FQBN in `AGENTS.md`): kinetic waits run through `waitForMs()` (LVGL-pumping loop, no blocking `delay()`); the `scr_analysis` overlay shows a header ("Analysis" / "Kinetic run in progress"), an elapsed-seconds countdown label and a scatter chart (X 0–120 s, Y 0–1000 in absorbance×100 units); points appended at each kinetic reading (creatinine 30/120 s, CO₂ 0/60/120 s, other kinetics 0 s/interval s). Uploaded to COM4 (commit `7627ae9`); visual pass pending. |
+| Live kinetic analysis graph build upload | **[VERIFIED (uploaded; visual pending)]** | `arduino-cli compile --upload -p COM4` (FQBN in `AGENTS.md`): all image writes ended with `Hash of data verified.` and `Hard resetting via RTS pin...`; flash `1,724,459` B (51%), globals `204,528` B (62%). Boot trace and on-panel visual pass pending. |
 | Display + touch bring-up | **[VERIFIED]** | Pre-redesign build (`chem_build10`) uploaded to COM4, booted past `[DISP] gfx ready` and `[TOUCH] GT911 ready at 0x5D`; touch presses printed `[TOUCH] PRESS x=.. y=..`. |
 | Device branding | **[VERIFIED]** | AP SSID / BLE name / boot banner now read `Belema Chemistry Analyzer`. |
 | SD pin remap | **[VERIFIED (no card)]** | `[SD] SPI.begin sck=48 miso=41 mosi=47 cs=42`, `[SD] SD.begin=0` — no card/failure at last boot; GPIO26 removed. Needs a real FAT32 card to confirm `SD.begin=1`. |
@@ -76,6 +77,7 @@ log. **[NOT FLASHED]** = compiled but not yet exercised on the device.
 | Date | Action | Result |
 | --- | --- | --- |
 | 2026-12-25 | `arduino-cli compile` with live kinetic analysis graph (scr_analysis overlay: countdown + scatter chart, LVGL-pumping `waitForMs()` waits) | Pass: flash 1,724,459 B (51%), globals 204,528 B (62%), RAM 123,152 B left. |
+| 2026-12-25 | Upload current build (commit `7627ae9`) via `arduino-cli compile --upload -p COM4 ... --build-path ...` | `Hash of data verified.` for all image writes; `Hard resetting via RTS pin...`; flash 1,724,459 B (51%), globals 204,528 B (62%). Upload completed; boot trace capture not possible in this session (serial tooling unavailable). |
 | 2026-12-24 | `arduino-cli compile` FQBN (see `AGENTS.md`), `chemistry_test/` at `2cd1708` | Pass: flash 1,722,667 B (51%), globals 204,504 B (62%). |
 | earlier | Upload `chem_build10` (pre-redesign), monitor COM4 | Booted to `[BOOT] BLE up - READY`; `SD.begin=0`; GT911 at 0x5D; touch presses logged. |
 | earlier | Touch + SD pin fixes flashed | Touch working; SD pins 42/47/41/48 initialized after display; no watchdog loop. |
