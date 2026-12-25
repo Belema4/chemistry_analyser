@@ -143,6 +143,11 @@ arduino-cli compile --upload -p COM4 --fqbn "$FQBN" --build-path build .
 
 - On the lab PC, `arduino-cli.exe` is at
   `C:\Program Files\Arduino IDE\resources\app\lib\backend\resources\arduino-cli.exe`.
+- **CI compile gate:** `.github/workflows/compile-firmware.yml` runs the same
+  `arduino-cli compile` (ESP32 core 3.3.12, LVGL v9.6.1, exact FQBN above) on
+  GitHub runners when `chemistry_test.ino`/`lv_conf.h` change. Compile-only —
+  upload/flash remains lab-PC/COM4 work, and a green CI run is **[VERIFIED]
+  compiled**, never flashed evidence.
 - A fresh `--build-path` recompiles LVGL and takes minutes. Reuse `build/` (outside the
   repo or ignored) to iterate quickly; **never run two compiles/uploads in parallel**.
 - If you see `file truncated` / `in archive is not an object` linker errors, delete the
