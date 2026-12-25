@@ -1,6 +1,6 @@
 # Status — Belema Chemistry Analyzer firmware
 
-_Last updated: 2026-12-25 (commit `a3cd850`, main)_
+_Last updated: 2026-12-25 (main, after `86a13cb`)_
 
 Legend: **[VERIFIED]** = backed by compiler output, uploaded build, or captured serial
 log. **[NOT FLASHED]** = compiled but not yet exercised on the device.
@@ -10,8 +10,9 @@ log. **[NOT FLASHED]** = compiled but not yet exercised on the device.
 
 | Area | State | Evidence |
 | --- | --- | --- |
-| Current source compiles | **[VERIFIED]** | `arduino-cli compile` (FQBN in `AGENTS.md`): flash `1,724,459` bytes (51% of `3,342,336`); globals `204,528` bytes (62% of `327,680`), `123,152` bytes left for runtime heap/local variables. |
-| Live kinetic analysis graph (`scr_analysis`) | **[VERIFIED (uploaded; visual pending)]** | `arduino-cli compile` (FQBN in `AGENTS.md`): kinetic waits run through `waitForMs()` (LVGL-pumping loop, no blocking `delay()`); the `scr_analysis` overlay shows a header ("Analysis" / "Kinetic run in progress"), an elapsed-seconds countdown label and a scatter chart (X 0–120 s, Y 0–1000 in absorbance×100 units); points appended at each kinetic reading (creatinine 30/120 s, CO₂ 0/60/120 s, other kinetics 0 s/interval s). Uploaded to COM4 (commit `7627ae9`); visual pass pending. |
+| Current source compiles | **[VERIFIED]** | `arduino-cli compile` (FQBN in `AGENTS.md`): flash `1,724,575` bytes (51% of `3,342,336`); globals `204,528` bytes (62% of `327,680`), `123,152` bytes left for runtime heap/local variables. |
+| Live kinetic analysis graph (`scr_analysis`) | **[NOT FLASHED]** | `arduino-cli compile` (FQBN in `AGENTS.md`): kinetic waits run through `waitForMs()` (50 ms `delay()` loop, no blocking `delay()` for the whole wait); the `scr_analysis` overlay shows a header ("Analysis" / "Kinetic run in progress"), an elapsed-seconds countdown label and a scatter chart (X 0–120 s, Y 0–1000 in absorbance×100 units); points appended at each kinetic reading (creatinine 30/120 s, CO₂ 0/60/120 s, other kinetics 0 s/interval s). Each wait iteration, each point and both screen switches force a render with `lv_refr_now(NULL)` — `lv_timer_handler()` returns immediately when called from inside an LVGL event callback (its `already_running` guard), which is why the overlay never appeared before. Previous build (without the forced render) was uploaded to COM4 at commit `7627ae9`; the fixed build is compile-verified only. Visual pass pending. |
+| Result value text | **[NOT FLASHED]** | `lbl_result_value` is filled with `String(v, 2)` instead of `lv_label_set_text_fmt(..., "%.2f", v)`: LVGL's built-in printf has float support off (`LV_USE_FLOAT 0` in `lv_conf.h`), so `%f` printed a literal `f` on the result screen. Compile-verified only. |
 | Live kinetic analysis graph build upload | **[VERIFIED (uploaded; visual pending)]** | `arduino-cli compile --upload -p COM4` (FQBN in `AGENTS.md`): all image writes ended with `Hash of data verified.` and `Hard resetting via RTS pin...`; flash `1,724,459` B (51%), globals `204,528` B (62%). Boot trace and on-panel visual pass pending. |
 | Display + touch bring-up | **[VERIFIED]** | Pre-redesign build (`chem_build10`) uploaded to COM4, booted past `[DISP] gfx ready` and `[TOUCH] GT911 ready at 0x5D`; touch presses printed `[TOUCH] PRESS x=.. y=..`. |
 | Device branding | **[VERIFIED]** | AP SSID / BLE name / boot banner now read `Belema Chemistry Analyzer`. |
@@ -42,19 +43,29 @@ log. **[NOT FLASHED]** = compiled but not yet exercised on the device.
    LVGL allocator all come from it. If allocation fails or the board resets when opening
    screens, reduce `LV_MEM_SIZE` to 96 KB or trim resident screens/objects. Measure with
    `lv_mem_monitor()`.
-3. **Kinetic assay waits no longer block the UI**: creatinine 30 s + 90 s, CO₂ 60 s + 60 s,
-   other kinetics 60 s. `runKinetic` shows the `scr_analysis` overlay (header "Analysis" /
-   "Kinetic run in progress", elapsed-seconds countdown label, scatter chart) while waiting;
-   `waitForMs()` pumps `lv_timer_handler()` between 50 ms delays so LVGL/touch keep running.
-   Sensor reads between waits still block briefly (up to ~500 ms for AS7343 data), and the
-   main `loop()` (HTTP client handling) is not serviced during a kinetic wait because
-   `runKinetic` is still executing inside the triggering handler/callback.
-4. **SD card not yet detected** in boot trace (`SD.begin=0`). Check card is FAT32, seated,
+3. **Kinetic waits are still blocking inside the event callback**: creatinine 30 s + 90 s,
+   CO₂ 60 s + 60 s, other kinetics 60 s. `runKinetic` shows the `scr_analysis` overlay
+   (header "Analysis" / "Kinetic run in progress", elapsed-seconds countdown label,
+   scatter chart) while waiting; `waitForMs()` updates the countdown, forces a render with
+   `lv_refr_now(NULL)` and sleeps 50 ms per iteration. Do **not** rely on
+   `lv_timer_handler()` there: LVGL's timer handler refuses concurrent/re-entrant calls
+   (`already_running` guard) and returns immediately when invoked from an event callback,
+   so timers, animations, touch polling and the chart's refresh timer never run during the
+   wait — only the explicit `lv_refr_now()` draws the overlay and new points. Sensor
+   reads between waits still block briefly (up to ~500 ms for AS7343 data), and the main
+   `loop()` (HTTP client handling) is not serviced during a kinetic wait. Don't treat the
+   UI as frozen/crashed.
+4. **Never pass `%f` to `lv_label_set_text_fmt` / LVGL label formatting**: the sketch's
+   `lv_conf.h` has `LV_USE_FLOAT 0`, so LVGL's built-in printf prints a literal `f` for
+   `%f` (the result screen showed only "f"). Format floats with `String(v, 2)` or a
+   `snprintf` buffer and call `lv_label_set_text` (the ESP32 `snprintf` handles floats).
+   The same applies to `lv_chart_set_value_string`-style callbacks.
+5. **SD card not yet detected** in boot trace (`SD.begin=0`). Check card is FAT32, seated,
    and wiring on 42/47/41/48. Without SD, calibration/QC/logs/reports do not persist.
-5. **Mode-specific deadlocks to avoid**: native USB CDC (`USBMode=hwcdc`/`CDCOnBoot=cdc`)
+6. **Mode-specific deadlocks to avoid**: native USB CDC (`USBMode=hwcdc`/`CDCOnBoot=cdc`)
    claims GPIO19 (touch SDA). Keep `USBMode=default,CDCOnBoot=default`.
-6. **`Serial` is USB-OTG** and invisible on COM4; all boot diagnostics must use `Serial0`.
-7. **Assay table sanity**: `tbili`/`dbili` carry placeholder fields (`stdAbs`/`stdConc` =
+7. **`Serial` is USB-OTG** and invisible on COM4; all boot diagnostics must use `Serial0`.
+8. **Assay table sanity**: `tbili`/`dbili` carry placeholder fields (`stdAbs`/`stdConc` =
    0, hardcoded factors 185/246 used); `co2_end` has `stdAbs=0`; verify assay table
    values against reagents before trusting results.
 
@@ -76,6 +87,7 @@ log. **[NOT FLASHED]** = compiled but not yet exercised on the device.
 
 | Date | Action | Result |
 | --- | --- | --- |
+| 2026-12-25 | `arduino-cli compile` with overlay render fix (`lv_refr_now(NULL)` in `waitForMs()`, `addAnalysisPoint()`, `analysisShow()`, `analysisRestore()`) and `String(v, 2)` result formatting (replacing `%.2f` in `lv_label_set_text_fmt`) | Pass: flash 1,724,575 B (51%), globals 204,528 B (62%), RAM 123,152 B left. **[NOT FLASHED]** — fixes the "overlay never appears" and result "f" symptoms in code; on-panel confirmation pending. |
 | 2026-12-25 | `arduino-cli compile` with live kinetic analysis graph (scr_analysis overlay: countdown + scatter chart, LVGL-pumping `waitForMs()` waits) | Pass: flash 1,724,459 B (51%), globals 204,528 B (62%), RAM 123,152 B left. |
 | 2026-12-25 | Upload current build (commit `7627ae9`) via `arduino-cli compile --upload -p COM4 ... --build-path ...` | `Hash of data verified.` for all image writes; `Hard resetting via RTS pin...`; flash 1,724,459 B (51%), globals 204,528 B (62%). Upload completed; boot trace capture not possible in this session (serial tooling unavailable). |
 | 2026-12-24 | `arduino-cli compile` FQBN (see `AGENTS.md`), `chemistry_test/` at `2cd1708` | Pass: flash 1,722,667 B (51%), globals 204,504 B (62%). |

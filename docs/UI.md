@@ -82,9 +82,9 @@ is `showScreen(scr_*)` → `lv_screen_load()`.
 | `scr_cal` | `buildCalScreen()` | "Calibration" / "Blank and standard workflow" | Card `y=80` with "CALIBRATION STATUS" caption and `lbl_cal_info`; Blank + Standard 218×84 at `y=232`; hint at `y=334`; Back (`refreshHome`). |
 | `scr_qc` | `buildQCScreen()` | "Quality Control" / "Levey-Jennings / Westgard rules" | `lbl_qc_info` pill `y=68`; `ta_qc_target` (x=14) and `ta_qc_sd` (x=290) at `y=110`; Set L1/L2/L3 144×42 at `y=162`; Run L1/L2/L3 144×46 at `y=212`; `qc_list` 452×138 centered at `y=97`; Back; hidden `kb_qc` (number). |
 | `scr_log` | `buildLogScreen()` | "System Log" / "Latest 20 result entries" | `log_list` 452×324 centered; Back. Shows SD missing message if `!sdReady`. |
-| `scr_result` | `buildResultScreen()` | "Result" / "Sample measurement" | Card 440×240 at `y=94`: `lbl_result_assay` (20 px accent), `lbl_result_value` (32 px), `lbl_result_unit` (16 px muted), `lbl_result_range` (12 px muted), `lbl_result_status` badge bottom; "Done" button 452×52 bottom. |
+| `scr_result` | `buildResultScreen()` | "Result" / "Sample measurement" | Card 440×240 at `y=94`: `lbl_result_assay` (20 px accent), `lbl_result_value` (32 px, filled with `String(v, 2)` — never `%f`, see Widget notes), `lbl_result_unit` (16 px muted), `lbl_result_range` (12 px muted), `lbl_result_status` badge bottom; "Done" button 452×52 bottom. |
 | `scr_report` | `buildReportScreen()` | "Panel Report" / "Latest panel run" | `report_list` 452×324 centered; status-colored rows; Back (`refreshHome`). |
-| `scr_analysis` | `buildAnalysisScreen()` | "Analysis" / "Kinetic run in progress" | `lbl_analysis_countdown` (top-center, "Elapsed: N s") + `analysis_chart` scatter (452×180; X axis 0–120 s, Y axis 0–1000 in absorbance×100 units). Points are appended at each kinetic reading (creatinine: 30 s, 120 s; CO₂: 0/60/120 s; other kinetics: 0 s and interval s). Shown during `runKinetic` via `analysisShow()`; previous screen restored via `analysisRestore()`. |
+| `scr_analysis` | `buildAnalysisScreen()` | "Analysis" / "Kinetic run in progress" | `lbl_analysis_countdown` (top-center, "Elapsed: N s") + `analysis_chart` scatter (452×180; X axis 0–120 s, Y axis 0–1000 in absorbance×100 units). Points are appended at each kinetic reading (creatinine: 30 s, 120 s; CO₂: 0/60/120 s; other kinetics: 0 s and interval s). Shown during `runKinetic` via `analysisShow()`; previous screen restored via `analysisRestore()`. Because the run executes inside an LVGL event callback, `lv_timer_handler()` is a no-op there (its `already_running` guard); `waitForMs()`, `addAnalysisPoint()` and both screen switches call `lv_refr_now(NULL)` to force each frame onto the panel. |
 
 ### Refresh functions
 
@@ -126,6 +126,11 @@ is `showScreen(scr_*)` → `lv_screen_load()`.
   `LV_PART_*` (e.g. `LV_PART_ITEMS`, `LV_PART_CURSOR`, `LV_PART_SCROLLBAR`).
 - `lv_obj_set_style_pad_hor` / `pad_ver` / `pad_row` / `pad_column` exist in v9.6.
 - `lv_event_get_user_data(e)` is used for row index callbacks; cast through `intptr_t`.
+- `lv_timer_handler()` returns immediately inside an event callback (re-entrancy guard);
+  use `lv_refr_now(NULL)` to render from a blocking handler.
+- `LV_USE_FLOAT 0` in `lv_conf.h`: LVGL's built-in printf has no float conversion, so
+  `lv_label_set_text_fmt(..., "%f", x)` outputs a literal `f`. Use `String(x, 2)` or
+  `snprintf` + `lv_label_set_text`.
 
 ## Backlog ideas for the UI agent
 

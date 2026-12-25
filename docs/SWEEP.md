@@ -387,8 +387,9 @@ must stay exactly in place between the timed reads. Record in every
 session header: date, firmware file/commit, SD card ID, reagent +
 standard lots/expiry, cuvette type. Kinetic runs show the live analysis
 overlay (header "Analysis", elapsed-seconds countdown, scatter chart)
-while waiting; the LVGL/touch keep being serviced via the `waitForMs()`
-pump loop — time each run with a phone stopwatch and report actual vs
+while waiting; the overlay/countdown/chart are redrawn by the `waitForMs()` loop
+(`lv_refr_now(NULL)` every 50 ms; `lv_timer_handler()` is a no-op inside the button
+callback) — time each run with a phone stopwatch and report actual vs
 expected seconds.
 If no blank was captured, absorbance reads 0.0 — an all-zero session means
 “redo Blank”, not “sensor dead”.
@@ -649,9 +650,10 @@ reporting anywhere. Known memory facts: globals 204,504 B (62% of internal
 RAM, Sweep 1 build figures), LVGL pool `LV_MEM_SIZE` 128 KB in internal
 RAM, JSON documents up to 4096 B, `qcData`/`lastPanelRun` vectors growing
 in RAM, and kinetic waits (creatinine 30 s + 90 s; CO₂ 60 s + 60 s; other
-kinetics 60 s) running through `waitForMs()` (LVGL-pumping loop:
-`lv_timer_handler()` between 50 ms delays, `delay()` removed), so the LVGL
-tick keeps running during a kinetic — HTTP and BLE still stall (main
+kinetics 60 s) running through `waitForMs()` (loop: `analysisUpdateCountdown()`,
+`lv_refr_now(NULL)`, `delay(50)` — `lv_timer_handler()` is a no-op inside the event
+callback, so only the overlay/countdown/chart render; LVGL timers, touch and the tick
+keep stalled), so HTTP and BLE still stall (main
 `loop()` not serviced while `runKinetic` executes inside the triggering
 handler/callback). Expect `[HEAP]` log
 gaps then; a gap ending in a fresh `[BOOT]` instead of resumed lines

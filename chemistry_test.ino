@@ -297,14 +297,18 @@ void analysisUpdateCountdown() {
   lv_label_set_text(lbl_analysis_countdown, buf);
 }
 
+// lv_timer_handler() returns immediately when called from inside an event callback
+// (LVGL's "already_running" guard), so the wait loop must force a render with
+// lv_refr_now() or the overlay and chart updates are never drawn until the run ends.
 void waitForMs(unsigned long ms) {
   unsigned long t0 = millis();
   while (millis() - t0 < ms) {
-    lv_timer_handler();
     analysisUpdateCountdown();
+    lv_refr_now(NULL);
     delay(50);
   }
   analysisUpdateCountdown();
+  lv_refr_now(NULL);
 }
 
 void addAnalysisPoint(float sec, float value) {
@@ -312,16 +316,19 @@ void addAnalysisPoint(float sec, float value) {
   int32_t y = (int32_t)(value * 100.0f);
   lv_chart_set_next_value2(analysis_chart, analysis_series, x, y);
   lv_chart_refresh(analysis_chart);
+  lv_refr_now(NULL);
 }
 
 void analysisShow() {
   analysisPrevScr = lv_screen_active();
   analysisStartMs = millis();
   showScreen(scr_analysis);
+  lv_refr_now(NULL);
 }
 
 void analysisRestore() {
   showScreen(analysisPrevScr);
+  lv_refr_now(NULL);
 }
 
 KineticResult runKinetic(int idx) {
@@ -1287,7 +1294,9 @@ void buildHomeScreen() {
   makeBtnColored(scr_home, "Sample", [](lv_event_t*) {
     String st; float v = measureAssay(currentAssay, st);
     lv_label_set_text_fmt(lbl_result_assay, "%s", ASSAYS[currentAssay].name);
-    lv_label_set_text_fmt(lbl_result_value, "%.2f", v);
+    // LVGL's built-in printf has float support disabled (LV_USE_FLOAT 0), so "%f"
+    // prints a literal "f"; format the value with String() instead.
+    lv_label_set_text(lbl_result_value, String(v, 2).c_str());
     lv_label_set_text_fmt(lbl_result_unit, "%s", ASSAYS[currentAssay].unit);
     lv_label_set_text_fmt(lbl_result_range, "Reference: %s %s",
                           ASSAYS[currentAssay].range, ASSAYS[currentAssay].unit);
