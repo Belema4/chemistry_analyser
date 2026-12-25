@@ -65,4 +65,21 @@ jobs:
           ls -la sketch/chemistry_test/
 
       - name: Compile (exact lab FQBN)
-        run: arduino-cli compile --fqbn "$FQBN" sketch/chemistry_test
+        run: |
+          set +e
+          arduino-cli compile --fqbn "$FQBN" sketch/chemistry_test > /tmp/compile.log 2>&1
+          code=$?
+          tail -120 /tmp/compile.log
+          # Surface errors/sizes as annotations (readable via the GitHub API).
+          if [ $code -ne 0 ]; then
+            grep -E "error:|Error:|fatal error|undefined reference" /tmp/compile.log | head -40 | while IFS= read -r line; do
+              esc=$(printf '%s' "$line" | sed 's/%/%25/g; s/\r//g')
+              echo "::error::$esc"
+            done
+          else
+            grep -E "Sketch uses|Global variables" /tmp/compile.log | while IFS= read -r line; do
+              esc=$(printf '%s' "$line" | sed 's/%/%25/g; s/\r//g')
+              echo "::notice::$esc"
+            done
+          fi
+          exit $code
