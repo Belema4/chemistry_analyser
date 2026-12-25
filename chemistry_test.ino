@@ -1649,7 +1649,7 @@ void buildCalScreen() {
   lv_obj_align(sw_graph, LV_ALIGN_TOP_LEFT, 16, 324);
   if (graphOn) lv_obj_add_state(sw_graph, LV_STATE_CHECKED);
   lv_obj_add_event_cb(sw_graph, [](lv_event_t* e) {
-    graphOn = lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED);
+    graphOn = lv_obj_has_state((lv_obj_t*)lv_event_get_target(e), LV_STATE_CHECKED);
     graphSave();
     refreshHome();
   }, LV_EVENT_VALUE_CHANGED, nullptr);

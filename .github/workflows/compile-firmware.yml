@@ -1,0 +1,85 @@
+name: Compile firmware
+
+# Compile-only gate for the mainline sketch. Mirrors the lab-PC build in
+# AGENTS.md section 5: ESP32 core 3.3.12, LVGL v9.6.1, exact FQBN.
+# Upload/flash stays lab-PC only (COM4) -- this workflow never uploads.
+
+on:
+  push:
+    paths:
+      - "chemistry_test.ino"
+      - "lv_conf.h"
+      - ".github/workflows/compile-firmware.yml"
+  pull_request:
+    paths:
+      - "chemistry_test.ino"
+      - "lv_conf.h"
+      - ".github/workflows/compile-firmware.yml"
+  workflow_dispatch:
+
+jobs:
+  compile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      FQBN: "esp32:esp32:esp32s3:UploadSpeed=921600,USBMode=default,CDCOnBoot=default,MSCOnBoot=default,DFUOnBoot=default,UploadMode=default,CPUFreq=240,FlashMode=qio,FlashSize=16M,PartitionScheme=default_8MB,DebugLevel=none,PSRAM=opi,LoopCore=1,EventsCore=1,EraseFlash=none,JTAGAdapter=default,ZigbeeMode=default"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install arduino-cli 1.6.1
+        run: |
+          mkdir -p "$HOME/bin"
+          curl -sL -o /tmp/arduino-cli.tar.gz \
+            https://github.com/arduino/arduino-cli/releases/download/v1.6.1/arduino-cli_1.6.1_Linux_64bit.tar.gz
+          tar -xzf /tmp/arduino-cli.tar.gz -C "$HOME/bin" arduino-cli
+          echo "$HOME/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/bin:$PATH"
+          arduino-cli version
+
+      - name: Install ESP32 core 3.3.12 (pinned, matches lab PC)
+        run: |
+          arduino-cli config init
+          arduino-cli config add board_manager.additional_urls \
+            https://espressif.github.io/arduino-esp32/package_esp32_index.json
+          arduino-cli core update-index
+          arduino-cli core install esp32:esp32@3.3.12
+          arduino-cli core list
+
+      - name: Install libraries (pinned tags; Arduino_GFX tracks master, publishes no tags)
+        run: |
+          LIB="$HOME/Arduino/libraries"
+          mkdir -p "$LIB"
+          git clone --depth 1 --branch v9.6.1 https://github.com/lvgl/lvgl.git "$LIB/lvgl"
+          git clone --depth 1 --branch v7.4.3 https://github.com/bblanchon/ArduinoJson.git "$LIB/ArduinoJson"
+          git clone --depth 1 --branch 1.1.0 https://github.com/adafruit/Adafruit_AS7343.git "$LIB/Adafruit_AS7343"
+          # Repo is moononournation/Arduino_GFX (library name "GFX Library for Arduino").
+          git clone --depth 1 https://github.com/moononournation/Arduino_GFX.git "$LIB/Arduino_GFX_Library"
+          # AS7343 1.1.0 depends only on BusIO (its library.properties).
+          git clone --depth 1 --branch 1.17.4 https://github.com/adafruit/Adafruit_BusIO.git "$LIB/Adafruit_BusIO"
+          ls "$LIB"
+
+      - name: Assemble sketch folder (Arduino requires folder name == sketch name)
+        run: |
+          mkdir -p sketch/chemistry_test
+          cp chemistry_test.ino lv_conf.h sketch/chemistry_test/
+          ls -la sketch/chemistry_test/
+
+      - name: Compile (exact lab FQBN)
+        run: |
+          set +e
+          arduino-cli compile --fqbn "$FQBN" sketch/chemistry_test > /tmp/compile.log 2>&1
+          code=$?
+          tail -120 /tmp/compile.log
+          # Surface errors/sizes as annotations (readable via the GitHub API).
+          if [ $code -ne 0 ]; then
+            grep -E "error:|Error:|fatal error|undefined reference" /tmp/compile.log | head -40 | while IFS= read -r line; do
+              esc=$(printf '%s' "$line" | sed 's/%/%25/g; s/\r//g')
+              echo "::error::$esc"
+            done
+          else
+            grep -E "Sketch uses|Global variables" /tmp/compile.log | while IFS= read -r line; do
+              esc=$(printf '%s' "$line" | sed 's/%/%25/g; s/\r//g')
+              echo "::notice::$esc"
+            done
+          fi
+          exit $code
