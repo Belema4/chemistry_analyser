@@ -17,6 +17,7 @@
 #include <lvgl.h>
 #include <Arduino_GFX_Library.h>
 #include <vector>
+#include <Preferences.h>
 
 // Declared here so Arduino's auto-generated function prototypes can see them.
 struct KineticResult { float deltaA; float activity; };
@@ -211,6 +212,9 @@ lv_obj_t *analysis_chart = nullptr;
 lv_chart_series_t *analysis_series = nullptr;
 lv_obj_t *analysisPrevScr = nullptr;
 unsigned long analysisStartMs = 0;
+bool graphOn = true;  // Live graph overlay for screen tests; persisted (Preferences "ui")
+lv_obj_t *lbl_analysis_assay = nullptr;
+lv_obj_t *lbl_analysis_abs = nullptr;
 
 // ============================================================
 // 4. SENSOR + MATH (unchanged)
@@ -377,23 +381,59 @@ void waitForMs(unsigned long ms) {
 }
 
 void addAnalysisPoint(float sec, float value) {
+  if (!graphOn) return;
   int32_t x = (int32_t)sec;
   int32_t y = (int32_t)(value * 100.0f);
   lv_chart_set_next_value2(analysis_chart, analysis_series, x, y);
   lv_chart_refresh(analysis_chart);
+  if (lbl_analysis_abs) {
+    String s = "A = " + String(value, 3) + " @ " +
+               String((unsigned long)(sec + 0.5f)) + " s";
+    lv_label_set_text(lbl_analysis_abs, s.c_str());
+  }
   lv_refr_now(NULL);
 }
 
-void analysisShow() {
+void analysisShow(int idx, bool endpoint) {
   analysisPrevScr = lv_screen_active();
   analysisStartMs = millis();
+  // Fresh trace per test (delete + recreate the series) and per-mode time axis.
+  if (analysis_chart && analysis_series) {
+    lv_chart_remove_series(analysis_chart, analysis_series);
+    analysis_series = lv_chart_add_series(analysis_chart, lv_color_hex(0xFFFFFF), LV_CHART_AXIS_PRIMARY_Y);
+    lv_chart_set_axis_range(analysis_chart, LV_CHART_AXIS_PRIMARY_X, 0, endpoint ? 10 : 120);
+    lv_chart_refresh(analysis_chart);
+  }
+  if (lbl_analysis_assay) {
+    char buf[96];
+    snprintf(buf, sizeof(buf), "%s - %d nm - %s", ASSAYS[idx].name,
+             ASSAYS[idx].wavelength, endpoint ? "endpoint 10 s window" : "kinetic");
+    lv_label_set_text(lbl_analysis_assay, buf);
+  }
+  if (lbl_analysis_abs) lv_label_set_text(lbl_analysis_abs, "A = --");
   showScreen(scr_analysis);
   lv_refr_now(NULL);
 }
 
 void analysisRestore() {
+  if (!graphOn) return;
   showScreen(analysisPrevScr);
   lv_refr_now(NULL);
+}
+
+void graphLoad() {
+  Preferences prefs;
+  if (prefs.begin("ui", true)) {
+    graphOn = prefs.getBool("graph", true);
+    prefs.end();
+  }
+}
+void graphSave() {
+  Preferences prefs;
+  if (prefs.begin("ui", false)) {
+    prefs.putBool("graph", graphOn);
+    prefs.end();
+  }
 }
 
 KineticResult runKinetic(int idx) {
@@ -402,7 +442,7 @@ KineticResult runKinetic(int idx) {
   int interval = a.kineticIntervalS > 0 ? a.kineticIntervalS : 60;
 
   // Show the live-analysis overlay (countdown + chart) while the run is in progress.
-  analysisShow();
+  if (graphOn) analysisShow(idx, false);
   analysisUpdateCountdown();
 
   if (strcmp(a.key, "creatinine") == 0) {
@@ -1169,6 +1209,35 @@ float measureAssay(int idx, String& statusOut) {
   statusOut = determineStatus(a.range, result);
   return result;
 }
+// Screen endpoint test with live graph: 10 samples, 1 s apart, over a 10 s
+// window; result uses the median absorbance. Same guards/status conventions
+// as measureAssay. API/BLE/QC/Panel paths keep the instant single read.
+float measureEndpointScreen(int idx, String& statusOut) {
+  const AssayDef& a = ASSAYS[idx];
+  if (!sensorReady) { statusOut = "NO SENSOR"; return 0; }
+  if (!blankSet) { statusOut = "NO BLANK"; return 0; }
+  float absVal;
+  if (graphOn) {
+    analysisShow(idx, true);
+    float samples[10];
+    for (int i = 0; i < 10; i++) {
+      samples[i] = readAbsorbanceAt(a.wavelength);
+      addAnalysisPoint((millis() - analysisStartMs) / 1000.0f, samples[i]);
+      if (i < 9) waitForMs(1000);
+    }
+    for (int i = 0; i < 10; i++)
+      for (int j = i + 1; j < 10; j++)
+        if (samples[j] < samples[i]) { float t = samples[i]; samples[i] = samples[j]; samples[j] = t; }
+    absVal = (samples[4] + samples[5]) * 0.5f;
+    analysisRestore();
+  } else {
+    absVal = readAbsorbanceAt(a.wavelength);
+  }
+  float result = calculateEndpoint(idx, absVal, 0);
+  statusOut = determineStatus(a.range, result);
+  return result;
+}
+
 void runQCCheck(int level) {
   String status;
   float v = measureAssay(currentAssay, status);
@@ -1206,9 +1275,10 @@ void refreshHome() {
     lv_label_set_text_fmt(lbl_home_patient, "Patient: %s", patientId.c_str());
   else
     lv_label_set_text(lbl_home_patient, "Patient: (none)");
-  lv_label_set_text_fmt(lbl_home_status, "Blank: %s | Sensor: %s | SD: %s | Panel: %d",
+  lv_label_set_text_fmt(lbl_home_status, "Blank: %s | Sensor: %s | SD: %s | Panel: %d | Graph: %s",
                         blankSet ? "OK" : "NO", sensorReady ? "OK" : "NO",
-                        sdReady ? "OK" : "NO", (int)currentPanel.size());
+                        sdReady ? "OK" : "NO", (int)currentPanel.size(),
+                        graphOn ? "ON" : "OFF");
 }
 
 void refreshAssayList() {
@@ -1424,7 +1494,10 @@ void buildHomeScreen() {
     if (!ok) lv_label_set_text(lbl_home_status, "Standard FAILED: not saved");
   }, 220, 62, LV_ALIGN_TOP_LEFT, 244, 318, COL_SURFACE2, COL_PRIMARY, &lv_font_montserrat_16, 14);
   makeBtnColored(scr_home, "Sample", [](lv_event_t*) {
-    String st; float v = measureAssay(currentAssay, st);
+    String st;
+    float v = (strcmp(ASSAYS[currentAssay].type, "endpoint") == 0)
+              ? measureEndpointScreen(currentAssay, st)
+              : measureAssay(currentAssay, st);
     bool blocked = st.startsWith("NO ");
     lv_label_set_text_fmt(lbl_result_assay, "%s", ASSAYS[currentAssay].name);
     if (blocked) {
@@ -1570,6 +1643,22 @@ void buildCalScreen() {
                                        : "Standard FAILED\nNo valid reading - not saved");
   }, 218, 84, LV_ALIGN_TOP_LEFT, 246, 232, COL_PRIMARY, COL_ON_PRIMARY, &lv_font_montserrat_18, 16);
 
+  // Live-graph toggle (all screen tests; persisted in Preferences "ui").
+  lv_obj_t* sw_graph = lv_switch_create(scr_cal);
+  lv_obj_set_size(sw_graph, 70, 34);
+  lv_obj_align(sw_graph, LV_ALIGN_TOP_LEFT, 16, 324);
+  if (graphOn) lv_obj_add_state(sw_graph, LV_STATE_CHECKED);
+  lv_obj_add_event_cb(sw_graph, [](lv_event_t* e) {
+    graphOn = lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED);
+    graphSave();
+    refreshHome();
+  }, LV_EVENT_VALUE_CHANGED, nullptr);
+  lv_obj_t* glbl = lv_label_create(scr_cal);
+  lv_label_set_text(glbl, "Live graph (all tests)");
+  lv_obj_set_style_text_color(glbl, COL_TEXT, 0);
+  lv_obj_set_style_text_font(glbl, &lv_font_montserrat_16, 0);
+  lv_obj_align(glbl, LV_ALIGN_TOP_LEFT, 100, 330);
+
   lv_obj_t* hint = lv_label_create(scr_cal);
   lv_label_set_text(hint, "Blank sets the absorbance baseline. Standard stores the calibration factor for the active assay.");
   lv_obj_set_style_text_color(hint, COL_MUTED, 0);
@@ -1577,7 +1666,7 @@ void buildCalScreen() {
   lv_obj_set_style_text_align(hint, LV_TEXT_ALIGN_CENTER, 0);
   lv_obj_set_width(hint, 420);
   lv_label_set_long_mode(hint, LV_LABEL_LONG_WRAP);
-  lv_obj_align(hint, LV_ALIGN_TOP_MID, 0, 334);
+  lv_obj_align(hint, LV_ALIGN_TOP_MID, 0, 364);
 
   addBackButton(scr_cal, [](lv_event_t*) { refreshHome(); showScreen(scr_home); });
 }
@@ -1713,20 +1802,40 @@ void buildReportScreen() {
 void buildAnalysisScreen() {
   scr_analysis = lv_obj_create(NULL);
   styleScreen(scr_analysis);
-  makeHeader(scr_analysis, "Analysis", "Kinetic run in progress");
+  makeHeader(scr_analysis, "Analysis", "Live absorbance");
   lbl_analysis_countdown = lv_label_create(scr_analysis);
   lv_label_set_text(lbl_analysis_countdown, "Elapsed: 0 s");
   lv_obj_set_style_text_font(lbl_analysis_countdown, &lv_font_montserrat_16, 0);
   lv_obj_set_style_text_color(lbl_analysis_countdown, COL_MUTED, 0);
   lv_obj_align(lbl_analysis_countdown, LV_ALIGN_TOP_MID, 0, 70);
+  lbl_analysis_assay = lv_label_create(scr_analysis);
+  lv_label_set_text(lbl_analysis_assay, "Assay - nm");
+  lv_obj_set_style_text_font(lbl_analysis_assay, &lv_font_montserrat_16, 0);
+  lv_obj_set_style_text_color(lbl_analysis_assay, COL_TEXT, 0);
+  lv_obj_align(lbl_analysis_assay, LV_ALIGN_TOP_MID, 0, 92);
+  lv_obj_t* ycap = lv_label_create(scr_analysis);
+  lv_label_set_text(ycap, "Abs x100");
+  lv_obj_set_style_text_font(ycap, &lv_font_montserrat_12, 0);
+  lv_obj_set_style_text_color(ycap, COL_MUTED, 0);
+  lv_obj_align(ycap, LV_ALIGN_TOP_LEFT, 16, 100);
   analysis_chart = lv_chart_create(scr_analysis);
   lv_obj_set_size(analysis_chart, 452, 180);
-  lv_obj_align(analysis_chart, LV_ALIGN_TOP_LEFT, 14, 90);
+  lv_obj_align(analysis_chart, LV_ALIGN_TOP_LEFT, 14, 118);
   lv_chart_set_type(analysis_chart, LV_CHART_TYPE_SCATTER);
   lv_chart_set_axis_range(analysis_chart, LV_CHART_AXIS_PRIMARY_X, 0, 120);
   lv_chart_set_axis_range(analysis_chart, LV_CHART_AXIS_PRIMARY_Y, 0, 1000);
   lv_chart_set_point_count(analysis_chart, 16);
   analysis_series = lv_chart_add_series(analysis_chart, lv_color_hex(0xFFFFFF), LV_CHART_AXIS_PRIMARY_Y);
+  lv_obj_t* xcap = lv_label_create(scr_analysis);
+  lv_label_set_text(xcap, "Time (s)");
+  lv_obj_set_style_text_font(xcap, &lv_font_montserrat_12, 0);
+  lv_obj_set_style_text_color(xcap, COL_MUTED, 0);
+  lv_obj_align(xcap, LV_ALIGN_TOP_MID, 0, 304);
+  lbl_analysis_abs = lv_label_create(scr_analysis);
+  lv_label_set_text(lbl_analysis_abs, "A = --");
+  lv_obj_set_style_text_font(lbl_analysis_abs, &lv_font_montserrat_16, 0);
+  lv_obj_set_style_text_color(lbl_analysis_abs, COL_TEXT, 0);
+  lv_obj_align(lbl_analysis_abs, LV_ALIGN_TOP_MID, 0, 330);
 }
 
 // ============================================================
@@ -1906,6 +2015,7 @@ void setup() {
                      cal[i].stdDeltaA, cal[i].stdActivity);
   }
   loadQC();
+  graphLoad();
   sensorReady = initSensor();
   if (!sensorReady)
     Serial0.println("[BOOT] sensor init FAILED");
