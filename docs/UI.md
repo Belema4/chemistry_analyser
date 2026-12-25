@@ -58,7 +58,7 @@ is `showScreen(scr_*)` → `lv_screen_load()`.
 | `showKeyboard(kb, ta)` | Unhides, brings to foreground, binds textarea. |
 | `hideKeyboard(kb)` | Unbinds textarea and hides. |
 | `addBackButton(scr, cb)` | Full-width 452×48 ghost "Back" button at bottom (`y=-12`). |
-| `setResultBadge(lbl, status)` | Colors badge: `HIGH`, `NO BLANK`, `NO STANDARD` → `COL_ERR`; `LOW` → `COL_AMBER`; else `COL_OK`; dark text. |
+| `setResultBadge(lbl, status)` | Colors badge: `HIGH`, and any `NO ...` status (`NO SENSOR`, `NO BLANK`, `NO STANDARD`) → `COL_ERR`; `LOW` → `COL_AMBER`; else `COL_OK`; dark text. |
 
 ### Conventions
 
@@ -75,14 +75,14 @@ is `showScreen(scr_*)` → `lv_screen_load()`.
 
 | Screen handle | Builder | Header | Controls |
 | --- | --- | --- | --- |
-| `scr_home` | `buildHomeScreen()` | "Belema Chemistry Analyzer" / "Standalone Analyzer \| v6.0" | Status card (assay 20 px, patient accent 16 px, blank/SD/panel status 12 px) at `y=68`; six 144×64 tiles at `x=14/168/322`, `y=170/242` (Assay, Patient, Panel, Calib, QC, Log); 2×2 primary action buttons at `x=16/244`, `y=318/388` (Blank, Standard, Sample, Run Panel). |
+| `scr_home` | `buildHomeScreen()` | "Belema Chemistry Analyzer" / "Standalone Analyzer \| v6.0" | Status card (assay 20 px, patient accent 16 px, status line 12 px: `Blank: OK/NO \| Sensor: OK/NO \| SD: OK/NO \| Panel: N`) at `y=68`; six 144×64 tiles at `x=14/168/322`, `y=170/242` (Assay, Patient, Panel, Calib, QC, Log); 2×2 primary action buttons at `x=16/244`, `y=318/388` (Blank, Standard, Sample, Run Panel). |
 | `scr_assay` | `buildAssayScreen()` | "Select Assay" / "Tap an assay to make it active" | `assay_list` 452×324 centered; active row highlighted teal; Back button. |
 | `scr_patient` | `buildPatientScreen()` | "Patient" / "Enter or review the patient ID" | Card `y=80` with "PATIENT ID" caption and `ta_patient` (one line, max 32 chars); Save + Cancel at `y=236`; hint at `y=316`; hidden `kb_patient` (text lower). |
 | `scr_panel` | `buildPanelScreen()` | "Panel Builder" / "Tap assays to add or remove" | `lbl_panel_info` pill at `y=68`; `panel_list` 452×292 centered at `y=18` offset; Back (`refreshHome` then home). |
 | `scr_cal` | `buildCalScreen()` | "Calibration" / "Blank and standard workflow" | Card `y=80` with "CALIBRATION STATUS" caption and `lbl_cal_info`; Blank + Standard 218×84 at `y=232` (success text `COL_OK`, failure text `COL_ERR` "Blank FAILED / No sensor signal - not saved" or "Standard FAILED / No valid reading - not saved"); hint at `y=334`; Back (`refreshHome`). |
 | `scr_qc` | `buildQCScreen()` | "Quality Control" / "Levey-Jennings / Westgard rules" | `lbl_qc_info` pill `y=68`; `ta_qc_target` (x=14) and `ta_qc_sd` (x=290) at `y=110`; Set L1/L2/L3 144×42 at `y=162`; Run L1/L2/L3 144×46 at `y=212`; `qc_list` 452×138 centered at `y=97`; Back; hidden `kb_qc` (number). |
 | `scr_log` | `buildLogScreen()` | "System Log" / "Latest 20 result entries" | `log_list` 452×324 centered; Back. Shows SD missing message if `!sdReady`. |
-| `scr_result` | `buildResultScreen()` | "Result" / "Sample measurement" | Card 440×240 at `y=94`: `lbl_result_assay` (20 px accent), `lbl_result_value` (32 px, filled with `String(v, 2)` — never `%f`, see Widget notes), `lbl_result_unit` (16 px muted), `lbl_result_range` (12 px muted), `lbl_result_status` badge bottom; "Done" button 452×52 bottom. Blocked Sample runs show value `--`, empty unit, an instruction line ("Tap Blank first with water in the cuvette" / "Tap Standard first with the assay standard") and a red `NO BLANK` / `NO STANDARD` badge; nothing is logged. |
+| `scr_result` | `buildResultScreen()` | "Result" / "Sample measurement" | Card 440×240 at `y=94`: `lbl_result_assay` (20 px accent), `lbl_result_value` (32 px, filled with `String(v, 2)` — never `%f`, see Widget notes), `lbl_result_unit` (16 px muted), `lbl_result_range` (12 px muted), `lbl_result_status` badge bottom; "Done" button 452×52 bottom. Blocked Sample runs show value `--`, empty unit, an instruction line ("AS7343 not detected - check SDA=2 SCL=1 wiring" / "Tap Blank first with water in the cuvette" / "Tap Standard first with the assay standard") and a red `NO SENSOR` / `NO BLANK` / `NO STANDARD` badge; nothing is logged. |
 | `scr_report` | `buildReportScreen()` | "Panel Report" / "Latest panel run" | `report_list` 452×324 centered; status-colored rows; Back (`refreshHome`). |
 | `scr_analysis` | `buildAnalysisScreen()` | "Analysis" / "Kinetic run in progress" | `lbl_analysis_countdown` (top-center, "Elapsed: N s") + `analysis_chart` scatter (452×180; X axis 0–120 s, Y axis 0–1000 in absorbance×100 units). Points are appended at each kinetic reading (creatinine: 30 s, 120 s; CO₂: 0/60/120 s; other kinetics: 0 s and interval s). Shown during `runKinetic` via `analysisShow()`; previous screen restored via `analysisRestore()`. Because the run executes inside an LVGL event callback, `lv_timer_handler()` is a no-op there (its `already_running` guard); `waitForMs()`, `addAnalysisPoint()` and both screen switches call `lv_refr_now(NULL)` to force each frame onto the panel. |
 
@@ -90,30 +90,34 @@ is `showScreen(scr_*)` → `lv_screen_load()`.
 
 | Function | Updates |
 | --- | --- |
-| `refreshHome()` | `lbl_home_assay`, `lbl_home_patient`, `lbl_home_status` (blank/SD/panel count). |
+| `refreshHome()` | `lbl_home_assay`, `lbl_home_patient`, `lbl_home_status` (`Blank: OK/NO \| Sensor: OK/NO \| SD: OK/NO \| Panel: N` from `blankSet`, `sensorReady`, `sdReady`, `currentPanel.size()`). |
 | `refreshAssayList()` | Rebuilds `assay_list`; tap sets `currentAssay`, calls `refreshHome()`, returns home. |
 | `refreshPanelList()` | Updates `lbl_panel_info` ("Panel: N assay(s) selected") and rebuilds `panel_list` with remove rows + add rows. |
 | `refreshQCScreen()` | Updates `lbl_qc_info` with assay name and per-level counts, then calls `refreshQCList()`. |
 | `refreshQCList()` | Rebuilds `qc_list` with newest-first entries (up to last 10 per level): `L<n> value z=±x.xx PASS/FAIL`; failed rows tinted red. |
 | `refreshLogList()` | Reads last 2 KB of `/measurements.csv`, shows last 20 lines; SD/not-found messages otherwise. |
-| `refreshReportList()` | Rebuilds `report_list` from `lastPanelRun` (patient, panel name, each `assay: value unit [status]`; status colors: NORMAL green, LOW amber, HIGH and `NO BLANK`/`NO STANDARD` red; blocked items render `assay: -- [NO ...]`). |
+| `refreshReportList()` | Rebuilds `report_list` from `lastPanelRun` (patient, panel name, each `assay: value unit [status]`; status colors: NORMAL green, LOW amber, HIGH and any `NO ...` status red; blocked items render `assay: -- [NO ...]`). |
 
 ### Workflow gating and failure feedback
 
-- `measureAssay()` checks prerequisites **before** reading or running `runKinetic`: `!blankSet`
-  → status `NO BLANK`; creatinine/CO2 without `calibrated && stdDeltaA > 0` → `NO STANDARD`.
-  The Result screen shows `--` instead of a misleading `0.00`, `setResultBadge()` colors the
-  badge red, and `logResult()` is skipped. Blocked runs return immediately (no 30/120 s wait).
+- `measureAssay()` checks prerequisites **before** reading or running `runKinetic`:
+  `!sensorReady` → status `NO SENSOR`; `!blankSet` → status `NO BLANK`; creatinine/CO2
+  without `calibrated && stdDeltaA > 0` → `NO STANDARD`. The Result screen shows `--`
+  instead of a misleading `0.00`, `setResultBadge()` colors the badge red, and
+  `logResult()` is skipped. Blocked runs return immediately (no 30/120 s wait).
 - Home `Blank`/`Standard` callbacks call `refreshHome()`, then replace `lbl_home_status` with
-  "Blank FAILED: no sensor signal" or "Standard FAILED: not saved" if the action failed.
-- `performBlank()` returns false (and leaves `blankSet` unchanged) when all 18 raw channels are 0
-  (`[BLANK] FAILED ...`). HTTP `/setBlank` returns `{"success":false}` and BLE `GET /setBlank`
-  returns `success:false,blank:<current>` in that case.
+  "Blank FAILED: sensor not detected (check wiring)" / "Blank FAILED: no sensor signal" or
+  "Standard FAILED: not saved" if the action failed.
+- `performBlank()` returns false (and leaves `blankSet` unchanged) when `!sensorReady`
+  (`[BLANK] FAILED: sensor not detected - not saved`) or when all 18 raw channels are 0
+  (`[BLANK] FAILED ...`). HTTP `/setBlank` returns `{"success":false}` and BLE
+  `GET /setBlank` returns `success:false,blank:<current>` in that case.
 - `performStandardCalibration()` returns false without saving when no blank is set, endpoint
   absorbance ≤ 0, or kinetic ΔA ≤ 0 (`[CAL] <key> ... FAILED ... not saved`); a failed repeat
   cannot overwrite a valid calibration.
-- QC `Run L1/L2/L3` with a blocked assay shows "Blocked: tap Blank first" or "Blocked: run
-  Standard first" in `lbl_qc_info` (`COL_ERR`) and records no QC point.
+- QC `Run L1/L2/L3` with a blocked assay shows "Blocked: sensor not detected", "Blocked: tap
+  Blank first" or "Blocked: run Standard first" in `lbl_qc_info` (`COL_ERR`) and records no QC
+  point.
 - `Run Panel` records blocked items with the `NO ...` status and reports them as `--`; no
   blocked kinetic item starts its wait.
 

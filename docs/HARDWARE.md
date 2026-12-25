@@ -101,8 +101,22 @@ SD.begin(42);
 
 ## AS7343 sensor (`initSensor`, `readAllChannels`, `wavelengthToChannel`)
 
-- `Wire` on SDA=2, SCL=1. `as7343.setGain(AS7343_GAIN_256X)`, `setATIME(29)`,
-  `setASTEP(599)` (~50 ms integration).
+- `Wire` on SDA=2, SCL=1. `initSensor()` first scans I2C addresses `0x08..0x77`
+  and logs `[SENSOR] Wire.begin(SDA=2,SCL=1)=1 scan: <ACK addresses| none>`, then
+  probes `0x39` read-only on the touch bus (`[SENSOR] probe 0x39 on touch bus
+  (SDA=19,SCL=45): err=<n>`; 0 = ACK). If `0x39` ACKs on `Wire` it reads the AS7343
+  ID register (`[SENSOR] 0x39 ID(0x5A)=0x.. (AS7343 expects 0x81) CFG0=0x..`).
+  Then `as7343.begin()`; on success `[SENSOR] AS7343 ready` and `[BOOT] sensor init
+  done`, on failure `[SENSOR] AS7343 begin failed` / `[BOOT] sensor init FAILED`
+  (`sensorReady = false`).
+- **Current device state (2026-12-25): sensor NOT detected.** Boot trace shows
+  `scan: none` on GPIO2/1, `probe 0x39 on touch bus ... err=2`, and
+  `AS7343 begin failed`. No I2C device ACKs at all on the sensor bus, so check
+  AS7343 power (VIN→3V3, GND), SDA→GPIO2, SCL→GPIO1 and connector seating, or
+  report the pins the sensor is actually wired to and update `SENSOR_SDA_PIN`/
+  `SENSOR_SCL_PIN`.
+- `as7343.setGain(AS7343_GAIN_256X)`, `setATIME(29)`, `setASTEP(599)` (~50 ms
+  integration) are applied after `begin()` succeeds.
 - Readout: one-shot `as7343.readAllChannels(out[18])` — the library starts the
   measurement, waits up to 1000 ms for AVALID, burst-reads all 18 registers and stops.
   A failed read zeroes `out[]` and logs `[SENSOR] readAllChannels failed`. `setup()`
@@ -121,16 +135,20 @@ SD.begin(42);
 - `rawToAbsorbance(raw, ch)` computes `-log10(raw / blankRaw[ch])`, clamped at 0,
   returns 0 if `blankSet` is false or raw/blank ≤ 1. `blankRaw[18]` is stored in the
   same raw-register order as `readAllChannels()`.
-- `Serial0` diagnostics (115200): `[BLANK] raw: <18 values>`, `[ABS] wl=.. raw[i]=..
+- `Serial0` diagnostics (115200): `[SENSOR] Wire.begin(...) scan: ...`,
+  `[SENSOR] 0x39 ID(0x5A)=...`, `[BLANK] raw: <18 values>`, `[ABS] wl=.. raw[i]=..
   blank=.. A=.. [SAT]` per read, `[CAL] boot creatinine|co2 calibrated=.. stdDA=..
   stdAct=..`, `[CAL] <key> kinetic|endpoint ...`, `[KIN] ratio <key> dA=.. stdDA=..
-  stdAct=.. cal=.. -> ..`.
-- Prerequisites: `blankSet` is required before any Sample/Standard/QC measurement.
-  Creatinine and CO2 (ratio kinetics) also need a Standard calibration with
-  `stdDeltaA > 0`; otherwise the UI reports `NO BLANK` / `NO STANDARD` instead of
-  0.00. A Standard is rejected (not saved) when there is no blank, endpoint
-  absorbance ≤ 0, or kinetic ΔA ≤ 0. Without a detected SD card nothing persists
-  across resets, so Blank + Standard must be repeated after each power-up.
+  stdAct=.. cal=.. -> ..`, `[SENSOR] readAllChannels failed`.
+- Prerequisites: `sensorReady` is required first; when false the UI reports
+  `NO SENSOR` (Result shows `--` + "AS7343 not detected - check SDA=2 SCL=1 wiring",
+  red badge, nothing logged) and Blank fails with "sensor not detected". Then
+  `blankSet` is required before any Sample/Standard/QC measurement. Creatinine and
+  CO2 (ratio kinetics) also need a Standard calibration with `stdDeltaA > 0`;
+  otherwise the UI reports `NO BLANK` / `NO STANDARD` instead of 0.00. A Standard
+  is rejected (not saved) when there is no blank, endpoint absorbance ≤ 0, or
+  kinetic ΔA ≤ 0. Without a detected SD card nothing persists across resets, so
+  Blank + Standard must be repeated after each power-up.
 
 ## Pin history (do not regress)
 

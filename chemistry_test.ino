@@ -96,6 +96,7 @@ BLECharacteristic* bleRxChar = nullptr;
 bool bleConnected = false;
 
 bool sdReady = false;
+bool sensorReady = false;
 Arduino_GFX *gfx = nullptr;
 
 // v9: display buffer is uint8_t array, size in BYTES
@@ -215,7 +216,37 @@ unsigned long analysisStartMs = 0;
 // 4. SENSOR + MATH (unchanged)
 // ============================================================
 bool initSensor() {
-  Wire.begin(SENSOR_SDA_PIN, SENSOR_SCL_PIN);
+  bool wireOk = Wire.begin(SENSOR_SDA_PIN, SENSOR_SCL_PIN);
+  delay(5);
+  Serial0.printf("[SENSOR] Wire.begin(SDA=%d,SCL=%d)=%d scan:", SENSOR_SDA_PIN, SENSOR_SCL_PIN, wireOk ? 1 : 0);
+  int found = 0;
+  bool ack39 = false;
+  for (uint8_t addr = 0x08; addr < 0x78; addr++) {
+    Wire.beginTransmission(addr);
+    if (Wire.endTransmission() == 0) {
+      Serial0.printf(" 0x%02X", addr);
+      found++;
+      if (addr == 0x39) ack39 = true;
+    }
+  }
+  if (found == 0) Serial0.print(" none");
+  Serial0.println();
+  // Read-only probe of 0x39 on the touch bus, in case the sensor is wired there.
+  Wire1.beginTransmission(0x39);
+  Serial0.printf("[SENSOR] probe 0x39 on touch bus (SDA=%d,SCL=%d): err=%u\n",
+                 TOUCH_SDA_PIN, TOUCH_SCL_PIN, Wire1.endTransmission());
+  if (ack39) {
+    // Same bank switch the library uses, to report the chip ID at 0x5A.
+    Wire.beginTransmission(0x39); Wire.write(0xBF); Wire.endTransmission(false);
+    Wire.requestFrom((uint8_t)0x39, (uint8_t)1);
+    uint8_t cfg0 = Wire.available() ? Wire.read() : 0;
+    Wire.beginTransmission(0x39); Wire.write(0xBF); Wire.write((uint8_t)(cfg0 | 0x10)); Wire.endTransmission();
+    Wire.beginTransmission(0x39); Wire.write(0x5A); Wire.endTransmission(false);
+    Wire.requestFrom((uint8_t)0x39, (uint8_t)1);
+    uint8_t chip = Wire.available() ? Wire.read() : 0;
+    Wire.beginTransmission(0x39); Wire.write(0xBF); Wire.write((uint8_t)(cfg0 & ~0x10)); Wire.endTransmission();
+    Serial0.printf("[SENSOR] 0x39 ID(0x5A)=0x%02X (AS7343 expects 0x81) CFG0=0x%02X\n", chip, cfg0);
+  }
   if (!as7343.begin()) {
     Serial0.println("[SENSOR] AS7343 begin failed");
     return false;
@@ -1057,6 +1088,10 @@ void setResultBadge(lv_obj_t* lbl, const char* st) {
 // 10. ACTIONS (unchanged logic, uses v9 helpers)
 // ============================================================
 bool performBlank() {
+  if (!sensorReady) {
+    Serial0.println("[BLANK] FAILED: sensor not detected - not saved");
+    return false;
+  }
   uint16_t raw[18]; readAllChannels(raw);
   Serial0.print("[BLANK] raw:");
   bool any = false;
@@ -1118,6 +1153,7 @@ bool assayNeedsRatioStandard(int idx) {
 }
 float measureAssay(int idx, String& statusOut) {
   const AssayDef& a = ASSAYS[idx];
+  if (!sensorReady) { statusOut = "NO SENSOR"; return 0; }
   if (!blankSet) { statusOut = "NO BLANK"; return 0; }
   if (assayNeedsRatioStandard(idx) &&
       (!cal[idx].calibrated || cal[idx].stdDeltaA <= 0)) {
@@ -1137,7 +1173,8 @@ void runQCCheck(int level) {
   String status;
   float v = measureAssay(currentAssay, status);
   if (status.startsWith("NO ")) {
-    String msg = (status == "NO BLANK") ? "Blocked: tap Blank first"
+    String msg = (status == "NO SENSOR") ? "Blocked: sensor not detected"
+              : (status == "NO BLANK")  ? "Blocked: tap Blank first"
                                         : "Blocked: run Standard first";
     lv_label_set_text(lbl_qc_info, msg.c_str());
     lv_obj_set_style_text_color(lbl_qc_info, COL_ERR, 0);
@@ -1169,9 +1206,9 @@ void refreshHome() {
     lv_label_set_text_fmt(lbl_home_patient, "Patient: %s", patientId.c_str());
   else
     lv_label_set_text(lbl_home_patient, "Patient: (none)");
-  lv_label_set_text_fmt(lbl_home_status, "Blank: %s   |   SD card: %s   |   Panel: %d assay(s)",
-                        blankSet ? "OK" : "NO", sdReady ? "OK" : "NO",
-                        (int)currentPanel.size());
+  lv_label_set_text_fmt(lbl_home_status, "Blank: %s | Sensor: %s | SD: %s | Panel: %d",
+                        blankSet ? "OK" : "NO", sensorReady ? "OK" : "NO",
+                        sdReady ? "OK" : "NO", (int)currentPanel.size());
 }
 
 void refreshAssayList() {
@@ -1377,7 +1414,9 @@ void buildHomeScreen() {
   makeBtnColored(scr_home, "Blank", [](lv_event_t*) {
     bool ok = performBlank();
     refreshHome();
-    if (!ok) lv_label_set_text(lbl_home_status, "Blank FAILED: no sensor signal");
+    if (!ok) lv_label_set_text(lbl_home_status,
+      sensorReady ? "Blank FAILED: no sensor signal"
+                  : "Blank FAILED: sensor not detected (check wiring)");
   }, 220, 62, LV_ALIGN_TOP_LEFT, 16, 318, COL_SURFACE2, COL_TEXT, &lv_font_montserrat_16, 14);
   makeBtnColored(scr_home, "Standard", [](lv_event_t*) {
     bool ok = performStandardCalibration();
@@ -1393,8 +1432,9 @@ void buildHomeScreen() {
       lv_label_set_text(lbl_result_value, "--");
       lv_label_set_text(lbl_result_unit, "");
       lv_label_set_text(lbl_result_range,
-        st == "NO BLANK" ? "Tap Blank first with water in the cuvette"
-                         : "Tap Standard first with the assay standard");
+        st == "NO SENSOR" ? "AS7343 not detected - check SDA=2 SCL=1 wiring"
+        : st == "NO BLANK" ? "Tap Blank first with water in the cuvette"
+                           : "Tap Standard first with the assay standard");
     } else {
       // LVGL's built-in printf has float support disabled (LV_USE_FLOAT 0), so "%f"
       // prints a literal "f"; format the value with String() instead.
@@ -1866,7 +1906,8 @@ void setup() {
                      cal[i].stdDeltaA, cal[i].stdActivity);
   }
   loadQC();
-  if (!initSensor())
+  sensorReady = initSensor();
+  if (!sensorReady)
     Serial0.println("[BOOT] sensor init FAILED");
   else
     Serial0.println("[BOOT] sensor init done");

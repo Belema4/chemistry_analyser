@@ -1,6 +1,6 @@
 # Status — Belema Chemistry Analyzer firmware
 
-_Last updated: 2026-12-25 (main, creatinine 0.00 diagnosis fix)_
+_Last updated: 2026-12-25 (main, AS7343 not detected on I2C — sensor init fails)_
 
 Legend: **[VERIFIED]** = backed by compiler output, uploaded build, or captured serial
 log. **[NOT FLASHED]** = compiled but not yet exercised on the device.
@@ -10,11 +10,12 @@ log. **[NOT FLASHED]** = compiled but not yet exercised on the device.
 
 | Area | State | Evidence |
 | --- | --- | --- |
-| Current source compiles | **[VERIFIED]** | `arduino-cli compile` (FQBN in `AGENTS.md`) after the AS7343 raw-index map + prerequisite guards: flash `1,727,135` bytes (51% of `3,342,336`); globals `204,528` bytes (62% of `327,680`), `123,152` bytes left for runtime heap/local variables. Compile-only — upload failed because COM4 was busy (see below). |
+| Current source compiles | **[VERIFIED]** | `arduino-cli compile` (FQBN in `AGENTS.md`) after the AS7343 raw-index map, prerequisite/`sensorReady` guards and I2C scan: flash `1,727,999` bytes (51% of `3,342,336`); globals `204,528` bytes (62% of `327,680`), `123,152` bytes left for runtime heap/local variables. |
 | Live kinetic analysis graph (`scr_analysis`) | **[VERIFIED (uploaded; visual pending)]** | `arduino-cli compile` (FQBN in `AGENTS.md`): kinetic waits run through `waitForMs()` (50 ms `delay()` loop, no blocking `delay()` for the whole wait); the `scr_analysis` overlay shows a header ("Analysis" / "Kinetic run in progress"), an elapsed-seconds countdown label and a scatter chart (X 0–120 s, Y 0–1000 in absorbance×100 units); points appended at each kinetic reading (creatinine 30/120 s, CO₂ 0/60/120 s, other kinetics 0 s/interval s). Each wait iteration, each point and both screen switches force a render with `lv_refr_now(NULL)` — `lv_timer_handler()` returns immediately when called from inside an LVGL event callback (its `already_running` guard), which is why the overlay never appeared before. Uploaded to COM4 at commit `c5e5e6d`; on-panel visual check pending. |
 | Result value text | **[VERIFIED (uploaded; visual pending)]** | `lbl_result_value` is filled with `String(v, 2)` instead of `lv_label_set_text_fmt(..., "%.2f", v)`: LVGL's built-in printf has float support off (`LV_USE_FLOAT 0` in `lv_conf.h`), so `%f` printed a literal `f` on the result screen. Uploaded to COM4 at commit `c5e5e6d`; on-panel check pending. |
-| Current firmware upload (commit `c5e5e6d`) | **[VERIFIED (uploaded; visual pending)]** | `arduino-cli compile --upload -p COM4` (FQBN in `AGENTS.md`): bootloader, partitions, boot_app0 and app images all `Hash of data verified.`, `Hard resetting via RTS pin...`; flash `1,724,575` B (51%), globals `204,528` B (62%). This is `chemistry_test.ino` at `c5e5e6d` (overlay render fix + `String(v, 2)` result text + v7 candidate moved out of the sketch root). It does **not** include the creatinine fix below. Newer build flash `1,727,135` B compiles but the upload on 2026-12-25 failed: esptool `Could not open COM4, the port is busy ... Access is denied` — close the Arduino IDE Serial Monitor to release COM4, then re-upload. |
-| Creatinine 0.00 diagnosis + fix | **[VERIFIED (code/library analysis, compile); NOT FLASHED]** | Three independent causes of Result 0.00: (1) **wrong photodiode** — 515 nm was read from `raw[4]` (VIS_TL_0 Clear) because `WAVELENGTHS[12]` was treated as sorted; the Adafruit library returns raw registers in auto-SMUX order (515 nm = `raw[8]` F4). Fixed with `WAVELENGTH_RAW_INDEX[12]` mapping (`docs/HARDWARE.md`). (2) **no valid calibration** — `calculateKineticRatio()` returns 0 unless `cal[idx].calibrated && stdDeltaA > 0`; creatinine/CO2 need a Standard run (same session if no SD card persists it; `ASSAYS[]` has `stdDeltaA = 0`). (3) **no blank** — `!blankSet` makes `rawToAbsorbance()` return 0 for every read. Fix: Sample/QC are now blocked with `NO BLANK` / `NO STANDARD` (Result screen shows `--` + instruction, badge red, nothing logged) instead of 0.00; Standard is rejected and not saved if blank is missing, endpoint abs ≤ 0, or kinetic ΔA ≤ 0 (a failed repeat no longer overwrites calibration); Blank fails if all 18 raw values are 0. Serial diagnostics added: `[BLANK] raw: 18 values`, `[ABS] wl= raw[i]= blank= A= [SAT]`, `[KIN] ratio ...`, `[CAL] boot creatinine|co2 ...`, `[SENSOR]` init/read failures. |
+| Current firmware upload (this commit, 2026-12-25) | **[VERIFIED (uploaded & booted; visual pending)]** | `arduino-cli compile --upload -p COM4` (FQBN in `AGENTS.md`): all image hashes verified, `Hard resetting via RTS pin...`; flash `1,727,999` B (51%), globals `204,528` B (62%). Includes the AS7343 raw-register map, `NO SENSOR` / `NO BLANK` / `NO STANDARD` guards, failed-Standard rejection, boot I2C scan, `[BLANK]`/`[ABS]`/`[KIN]`/`[CAL]`/`[SENSOR]` diagnostics and home `Sensor:` status. Boot trace captured (below); on-panel visual pass pending. |
+| Creatinine 0.00 diagnosis + fix | **[VERIFIED (code/library analysis, uploaded, booted); device sensor not detected]** | Causes of Result 0.00: (0) **sensor absent on I2C** — logged boot shows `[SENSOR] ... scan: none` / `[SENSOR] AS7343 begin failed` / `[BOOT] sensor init FAILED`, so no real reading can be produced at all (see next row). (1) **wrong photodiode** — 515 nm was read from `raw[4]` (VIS_TL_0 Clear) because `WAVELENGTHS[12]` was treated as sorted; the Adafruit library returns raw registers in auto-SMUX order (515 nm = `raw[8]` F4). Fixed with `WAVELENGTH_RAW_INDEX[12]` mapping (`docs/HARDWARE.md`). (2) **no valid calibration** — `calculateKineticRatio()` returns 0 unless `cal[idx].calibrated && stdDeltaA > 0`; creatinine/CO2 need a Standard run (same session if no SD card persists it; `ASSAYS[]` has `stdDeltaA = 0`). (3) **no blank** — `!blankSet` makes `rawToAbsorbance()` return 0 for every read. Fix: Sample/QC are now blocked with `NO SENSOR` / `NO BLANK` / `NO STANDARD` (Result screen shows `--` + instruction, badge red, nothing logged) instead of 0.00; Standard is rejected and not saved if blank is missing, endpoint abs ≤ 0, or kinetic ΔA ≤ 0 (a failed repeat no longer overwrites calibration); Blank fails if the sensor is not ready or all 18 raw values are 0. Serial diagnostics added: `[BLANK] raw: 18 values`, `[ABS] wl= raw[i]= blank= A= [SAT]`, `[KIN] ratio ...`, `[CAL] boot creatinine|co2 ...`, `[SENSOR]` init/read failures. |
+| AS7343 sensor I2C detection | **[VERIFIED: SENSOR NOT DETECTED]** | Boot trace of the uploaded build: `[SENSOR] Wire.begin(SDA=2,SCL=1)=1 scan: none`, `[SENSOR] probe 0x39 on touch bus (SDA=19,SCL=45): err=2`, `[SENSOR] AS7343 begin failed`, `[BOOT] sensor init FAILED`. No I2C device ACKs on GPIO2/1, and 0x39 does not answer on the touch bus either. Earlier firmware ignored `initSensor()`'s false return and still printed `[BOOT] sensor init done`, masking the failure. Check AS7343 power (VIN→3V3, GND), SDA→GPIO2, SCL→GPIO1 and connector seating; if the sensor is wired to other GPIOs, update `SENSOR_SDA_PIN`/`SENSOR_SCL_PIN` (currently 2/1). |
 | v7 candidate (`candidates/chemistry_test_v7/chemistry_test_v7.ino`) | **[VERIFIED: DOES NOT COMPILE]** | Moved out of the sketch root into its own sketch folder (a sibling `.ino` is concatenated into `chemistry_test.ino` by Arduino and produces redefinition errors on every symbol). Standalone compile on 2026-12-25 fails: missing `WestgardResult`, `maxst_add_btn`/`buf`/`e`/`item` undeclared in `refreshQCList()`, `timingRefreshFields()` undeclared, `lv_obj_get_user_data` given the event object instead of `lv_event_get_target(e)`, left over pre-v9 API (`lv_scr_load`, `Arduino_ST7701_RGBPanel`, old `Arduino_ESP32RGBPanel` constructor arity, `fillScreen(BLACK)`), plus old SD pins 33/25/26/27 (GPIO26 = PSRAM CS) and old "Chemistry Analyzer" branding. Not flashable; base is the pre-redesign firmware. |
 | Live kinetic analysis graph build upload | **[VERIFIED (uploaded; visual pending)]** | `arduino-cli compile --upload -p COM4` (FQBN in `AGENTS.md`): all image writes ended with `Hash of data verified.` and `Hard resetting via RTS pin...`; flash `1,724,459` B (51%), globals `204,528` B (62%). Boot trace and on-panel visual pass pending. |
 | Display + touch bring-up | **[VERIFIED]** | Pre-redesign build (`chem_build10`) uploaded to COM4, booted past `[DISP] gfx ready` and `[TOUCH] GT911 ready at 0x5D`; touch presses printed `[TOUCH] PRESS x=.. y=..`. |
@@ -22,7 +23,7 @@ log. **[NOT FLASHED]** = compiled but not yet exercised on the device.
 | SD pin remap | **[VERIFIED (no card)]** | `[SD] SPI.begin sck=48 miso=41 mosi=47 cs=42`, `[SD] SD.begin=0` — no card/failure at last boot; GPIO26 removed. Needs a real FAT32 card to confirm `SD.begin=1`. |
 | Dark LVGL UI redesign (`2cd1708`) | **[VERIFIED (uploaded; visual pending)]** | Uploaded to COM4 (hash verified); not yet viewed on the 480×480 panel. |
 | On-screen keyboards (`kb_patient`, `kb_qc`) | **[NOT FLASHED]** | Present in source, compile clean; not tapped on device. |
-| Creatinine 177 standard end-to-end | **[UNVERIFIED]** | Code uses `(A120 - A30)test / (A120 - A30)std * 177` with `stdActivity = 177.0`; `stdDeltaA` comes from a creatinine Standard run with ΔA > 0 (`ASSAYS[]` default is 0, not 0.010). Needs Blank + Standard (same session unless SD persists calibration) and S6-1 bench confirmation of raw[8]=F4 515 nm. Without Standard the UI now shows `NO STANDARD`/`--` instead of 0.00; the last upload (`c5e5e6d`) still shows 0.00. |
+| Creatinine 177 standard end-to-end | **[UNVERIFIED]** | Code uses `(A120 - A30)test / (A120 - A30)std * 177` with `stdActivity = 177.0`; `stdDeltaA` comes from a creatinine Standard run with ΔA > 0 (`ASSAYS[]` default is 0, not 0.010). Needs a detected AS7343 (currently none on I2C), Blank + Standard (same session unless SD persists calibration) and S6-1 bench confirmation of raw[8]=F4 515 nm. Current firmware blocks with `NO SENSOR`/`NO BLANK`/`NO STANDARD` + `--` instead of 0.00, and nothing is logged for blocked runs. |
 
 ## What changed in the last handoff (`2cd1708`)
 
@@ -64,42 +65,53 @@ log. **[NOT FLASHED]** = compiled but not yet exercised on the device.
    `%f` (the result screen showed only "f"). Format floats with `String(v, 2)` or a
    `snprintf` buffer and call `lv_label_set_text` (the ESP32 `snprintf` handles floats).
    The same applies to `lv_chart_set_value_string`-style callbacks.
-5. **SD card not yet detected** in boot trace (`SD.begin=0`). Check card is FAT32, seated,
+5. **AS7343 not detected on I2C (current blocker):** boot scan on `Wire` (SDA=2,
+   SCL=1) reports `scan: none`; probing 0x39 on the touch bus returns `err=2` (NACK);
+   `as7343.begin()` fails and `sensorReady` stays false. Earlier firmware ignored
+   `initSensor()`'s return and still printed `[BOOT] sensor init done`, masking it.
+   With no sensor every reading was zero: Sample now blocks with `NO SENSOR` and `--`
+   instead of 0.00, and Blank fails with "sensor not detected". Check AS7343 power
+   (VIN→3V3, GND), SDA→GPIO2, SCL→GPIO1 and connector seating; if the sensor is wired
+   to other GPIOs, change `SENSOR_SDA_PIN`/`SENSOR_SCL_PIN` (currently 2/1) and update
+   `docs/HARDWARE.md`. The boot scan lists every ACK address found on `Wire`.
+6. **SD card not yet detected** in boot trace (`SD.begin=0`). Check card is FAT32, seated,
    and wiring on 42/47/41/48. Without SD, calibration/QC/logs/reports do not persist, so
    a power cycle clears Blank and all Standards and must be followed by Blank → Standard
-   (creatinine/CO2) in the same session. The home status line shows `SD card: NO`.
-6. **Mode-specific deadlocks to avoid**: native USB CDC (`USBMode=hwcdc`/`CDCOnBoot=cdc`)
+   (creatinine/CO2) in the same session. The home status line shows `SD: NO`.
+7. **Mode-specific deadlocks to avoid**: native USB CDC (`USBMode=hwcdc`/`CDCOnBoot=cdc`)
    claims GPIO19 (touch SDA). Keep `USBMode=default,CDCOnBoot=default`.
-7. **`Serial` is USB-OTG** and invisible on COM4; all boot diagnostics must use `Serial0`.
-8. **Assay table sanity**: `tbili`/`dbili` carry placeholder fields (`stdAbs`/`stdConc` =
+8. **`Serial` is USB-OTG** and invisible on COM4; all boot diagnostics must use `Serial0`.
+9. **Assay table sanity**: `tbili`/`dbili` carry placeholder fields (`stdAbs`/`stdConc` =
    0, hardcoded factors 185/246 used); `co2_end` has `stdAbs=0`; verify assay table
    values against reagents before trusting results.
-9. **Creatinine/CO2 need a Standard run after Blank**: the ratio methods return 0 (and
-   the pre-fix UI showed 0.00) when `blankSet` is false or no valid Standard calibration
-   (`calibrated && stdDeltaA > 0`) exists. With no SD card, repeat Blank → Standard
-   after each power-up. In the c5e5e6d build on the device this still silently shows
-   0.00; the compiled but not-yet-uploaded fix shows `NO BLANK` / `NO STANDARD`.
-10. **Never index AS7343 `raw[]` by wavelength-table position**: `readAllChannels()`
+10. **Creatinine/CO2 need a Standard run after Blank**: the ratio methods return 0 (and
+    the pre-fix UI showed 0.00) when `blankSet` is false or no valid Standard calibration
+    (`calibrated && stdDeltaA > 0`) exists. With no SD card, repeat Blank → Standard
+    after each power-up. The current build reports `NO SENSOR` first when the sensor is
+    missing, then `NO BLANK` / `NO STANDARD`; nothing is logged for blocked runs.
+11. **Never index AS7343 `raw[]` by wavelength-table position**: `readAllChannels()`
     returns SMUX register order; use `WAVELENGTH_RAW_INDEX[]`. 515 nm is `raw[8]` (F4),
     not `raw[4]` (VIS_TL_0 Clear). `blankRaw[18]` is stored in raw-register order.
-11. **COM4 busy on upload**: esptool `Could not open COM4 ... Access is denied` means
+12. **COM4 busy on upload**: esptool `Could not open COM4 ... Access is denied` means
     another process (usually Arduino IDE Serial Monitor) holds the port; close the
     monitor, then re-run `arduino-cli compile --upload -p COM4`. The same lock blocks
     opening a capture port until the monitor is closed.
 
 ## Next steps (in order)
 
-1. Close the Arduino IDE Serial Monitor (it is holding COM4), upload the creatinine
-   0.00 fix build (source compiles, flash `1,727,135` B) to COM4, and capture the
-   `[BOOT]`, `[SENSOR]`, `[CAL] boot`, `[BOOT] blankSet=... blankRaw[8]=...` lines.
-2. Reproduce/diagnose the 0.00 path on the panel: Home → Sample with Creatinine before
-   Blank/Standard must show `NO BLANK` or `NO STANDARD` with `--` (no 120 s run, no log
-   row). Then Blank (capture `[BLANK] raw:` values; check `raw[8]` fits 1..65534), select
-   Creatinine, Standard with the 177 µmol/L standard (`[ABS] wl=515 raw[8]=...`,
-   `[CAL] creatinine kinetic stdDeltaA=...`), then Sample (`[KIN] ratio ...
-   -> value`). If `raw[8]` is 0 the sensor read failed; `[SAT]`/65535 means saturated.
-3. Capture the full UART0 boot trace of the uploaded build; confirm `[BOOT] BLE up -
-   READY`, `SD.begin` state and no `TG1WDT_SYS_RST` loop.
+1. Fix the AS7343 connection/power: the current boot scan finds no I2C devices on
+   SDA=2/SCL=1 (`[SENSOR] Wire.begin(SDA=2,SCL=1)=1 scan: none`), so the sensor cannot
+   produce any reading yet. Verify 3V3/GND and SDA→GPIO2, SCL→GPIO1 (or report/change
+   the actual pins). A good boot must log `scan: 0x39`, `[SENSOR] 0x39 ID(0x5A)=0x81
+   (AS7343 expects 0x81)` and `[SENSOR] AS7343 ready` / `[BOOT] sensor init done`.
+2. Once the sensor is detected, exercise the workflow with a serial capture: Home →
+   Sample before Blank/Standard must show `NO BLANK` or `NO STANDARD` with `--` (no
+   120 s run, no log row). Then Blank (capture `[BLANK] raw:` values; check `raw[8]`
+   fits 1..65534), select Creatinine, Standard with the 177 µmol/L standard
+   (`[ABS] wl=515 raw[8]=...`, `[CAL] creatinine kinetic stdDeltaA=...`), then Sample
+   (`[KIN] ratio ... -> value`). `[SAT]`/65535 means the channel saturated.
+3. Confirm `[BOOT] BLE up - READY` in the captured boot trace and no
+   `TG1WDT_SYS_RST` loop.
 4. Visual pass on every screen at 480×480: Home, Select Assay, Patient (+ keyboard),
    Calibration, QC (+ number keyboard), Log, Result (numeric value, NO BLANK/NO
    STANDARD blocked states), Panel Builder, Panel Report. Also re-check the kinetic
@@ -117,8 +129,10 @@ log. **[NOT FLASHED]** = compiled but not yet exercised on the device.
 
 | Date | Action | Result |
 | --- | --- | --- |
-| 2026-12-25 | Upload attempt of the creatinine 0.00 fix build (`chemistry_test.ino`, flash `1,727,135` B) via `arduino-cli compile --upload -p COM4` | **FAILED**: esptool `Could not open COM4, the port is busy or doesn't exist` / `PermissionError(13, 'Access is denied.')`. Arduino IDE (PID 10436) holds COM4 (Serial Monitor). No upload; the device still runs `c5e5e6d`. Close the Serial Monitor and re-run the upload. |
-| 2026-12-25 | `arduino-cli compile` after AS7343 raw-register index map (`WAVELENGTH_RAW_INDEX[12]`), one-shot `readAllChannels()` via the library, prerequisite guards (`NO BLANK` / `NO STANDARD`), failed-Standard rejection, and `[BLANK]`/`[ABS]`/`[KIN]`/`[CAL]`/`[SENSOR]` `Serial0` diagnostics | Pass: flash `1,727,135` B (51%), globals `204,528` B (62%), RAM `123,152` B left. **[NOT FLASHED]** (COM4 busy). Code-level diagnosis of creatinine 0.00: wrong raw channel for 515 nm + uncalibrated ratio returns 0 + no blank returns 0. |
+| 2026-12-25 | Upload final build (I2C scan + `sensorReady`/`NO SENSOR` guard, flash `1,727,999` B) via `arduino-cli compile --upload -p COM4` | `Hash of data verified.`, `Hard resetting via RTS pin...`. Boot capture: `[SENSOR] Wire.begin(SDA=2,SCL=1)=1 scan: none`; `[SENSOR] probe 0x39 on touch bus (SDA=19,SCL=45): err=2`; `[SENSOR] AS7343 begin failed`; `[BOOT] sensor init FAILED`; otherwise UI/WiFi/BLE up. **AS7343 not detected on I2C** — wiring/power to check. |
+| 2026-12-25 | Upload creatinine 0.00 fix build (flash `1,727,135` B, commit `10ca94d`) after Serial Monitor closed | All image hashes verified; boot capture shows new `[SENSOR] AS7343 begin failed` / `[BOOT] sensor init FAILED` (earlier build had printed `sensor init done` without checking), `SD.begin=0`, blankSet=0, cal=0. No 0.00 can be produced now: guarded. |
+| 2026-12-25 | Upload attempt of the creatinine 0.00 fix build (`chemistry_test.ino`, flash `1,727,135` B) via `arduino-cli compile --upload -p COM4` | **FAILED**: esptool `Could not open COM4, the port is busy or doesn't exist` / `PermissionError(13, 'Access is denied.')`. Arduino IDE (PID 10436) held COM4 (Serial Monitor). Uploaded later after the monitor was closed (row above). |
+| 2026-12-25 | `arduino-cli compile` after AS7343 raw-register index map (`WAVELENGTH_RAW_INDEX[12]`), one-shot `readAllChannels()` via the library, prerequisite guards (`NO BLANK` / `NO STANDARD`), failed-Standard rejection, and `[BLANK]`/`[ABS]`/`[KIN]`/`[CAL]`/`[SENSOR]` `Serial0` diagnostics | Pass: flash `1,727,135` B (51%), globals `204,528` B (62%), RAM `123,152` B left. Uploaded as `10ca94d`. Code-level diagnosis of creatinine 0.00: wrong raw channel for 515 nm + uncalibrated ratio returns 0 + no blank returns 0; boot later added the primary finding that the sensor itself is not detected. |
 | 2026-12-25 | Upload `c5e5e6d` (latest `origin/main`, `chemistry_test.ino`, LVGL 9.6) via `arduino-cli compile --upload -p COM4 ... --build-path ...` | `Hash of data verified.` for bootloader, partitions, boot_app0 and app; `Hard resetting via RTS pin...`; flash 1,724,575 B (51%), globals 204,528 B (62%). Upload complete; boot trace / on-panel verification pending (capture `[BOOT]` and a Creatinine run with the analysis overlay + result screen). |
 | 2026-12-25 | `arduino-cli compile` of `chemistry_test.ino` after moving the v7 candidate to `candidates/chemistry_test_v7/` (sketch root back to one `.ino`) | Pass: flash 1,724,575 B (51%), globals 204,528 B (62%), RAM 123,152 B left. Before the move the same compile failed with redefinition of every symbol (v7 `.ino` concatenated into the sketch). |
 | 2026-12-25 | Standalone compile of `chemistry_test_v7.ino` (temp sketch folder with `lv_conf.h` copy, LVGL 9.6.1) | **FAIL** (first compile attempt of the v7 candidate): `WestgardResult` does not name a type; undeclared `maxst_add_btn`/`buf`/`e`/`item` in `refreshQCList`; `timingRefreshFields()` undeclared; `lv_obj_get_user_data(lv_event_get_target(e))` passes `void*`; `lv_scr_load`/`Arduino_ST7701_RGBPanel`/38-arg `Arduino_ESP32RGBPanel`/`BLACK` not available on the installed GFX/LVGL versions. Candidate is not buildable. |

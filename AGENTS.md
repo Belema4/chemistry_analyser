@@ -73,9 +73,17 @@ references live in `docs/`.
   `stdActivity = 177.0` is set in the `ASSAYS[]` table; `stdDeltaA` comes from the
   Standard calibration and must be > 0. A zero/negative-ΔA Standard, an endpoint
   standard with absorbance ≤ 0, or a Standard with no blank is rejected and not saved.
+  `sensorReady` must be true first; `NO SENSOR` is reported when `initSensor()` failed.
   Ratio kinetics (creatinine, CO2) report `NO STANDARD` (not 0.00) until calibrated, and
   every assay reports `NO BLANK` until a blank exists. A 515 nm read must use raw
   register index 8 (`F4`), never index 4 (`VIS_TL_0` Clear) — see the raw map below.
+- **AS7343 not detected on I2C (current device state 2026-12-25):** `initSensor()` scans
+  `Wire` (SDA=2, SCL=1) and logs ACK addresses; the board currently logs
+  `[SENSOR] Wire.begin(SDA=2,SCL=1)=1 scan: none`, `[SENSOR] probe 0x39 on touch bus
+  (SDA=19,SCL=45): err=2`, `[SENSOR] AS7343 begin failed`, `[BOOT] sensor init FAILED`.
+  Old code ignored the false return (void `initSensor`), so the failure was hidden.
+  With `sensorReady == false`, Sample/QC return `NO SENSOR`, Blank fails without saving.
+  Do not chase calculation issues until the scan shows `0x39` and `AS7343 ready`.
 - **LVGL tick:** `loop()` must call `lv_tick_inc(now - lastTick)` before
   `lv_timer_handler()`, otherwise timers/animations/touch tight loops stall.
 - **Boot flow order in `setup()`:** display init → SD init → load calibration/QC → sensor
@@ -163,6 +171,13 @@ rst:0x1 (POWERON),boot:0x18 (SPI_FAST_FLASH_BOOT)
 [SD] SD.begin
 [SD] SD.begin=1            # 1 with a FAT32 card inserted, 0 if no card detected
 [BOOT] sdReady=1
+[BOOT] blankSet=... blankRaw[8]=... sdReady=...
+[CAL] boot creatinine calibrated=... stdDA=... stdAct=...
+[CAL] boot co2 calibrated=... stdDA=... stdAct=...
+[SENSOR] Wire.begin(SDA=2,SCL=1)=1 scan: 0x39
+[SENSOR] probe 0x39 on touch bus (SDA=19,SCL=45): err=2
+[SENSOR] 0x39 ID(0x5A)=0x81 (AS7343 expects 0x81) CFG0=0x..
+[SENSOR] AS7343 ready
 [BOOT] sensor init done
 [BOOT] UI built
 [BOOT] WiFi AP up
@@ -190,7 +205,7 @@ rst:0x1 (POWERON),boot:0x18 (SPI_FAST_FLASH_BOOT)
 | 7. WESTGARD | `evalWestgard` rules (1-2s, 1-3s, 2-2s, R-4s, 4-1s, 10x) using stored QC levels. |
 | 8. TOUCH / DISPLAY | GT911 helpers + `readTouch`; `lvgl_flush`; `initDisplay` (ST7701S + RGB panel + LVGL display/indev). |
 | 9. UI HELPERS | Theme palette (`COL_*`), `makeHeader`, `makeCard`, buttons/tiles, lists, textareas, keyboards, badge helper. |
-| 10. ACTIONS | `performBlank`/`performStandardCalibration` (return bool; reject failed reads/standards), `measureAssay` (blocks `NO BLANK`/`NO STANDARD` for ratio kinetics), `runQCCheck`. |
+| 10. ACTIONS | `performBlank`/`performStandardCalibration` (return bool; reject failed/unready sensor, failed reads/standards), `measureAssay` (blocks `NO SENSOR`, `NO BLANK`, `NO STANDARD`), `runQCCheck`. |
 | 11. SCREEN REFRESH + BUILDERS | `refresh*` functions and `build*Screen` for home/assay/patient/panel/cal/QC/log/result/report. |
 | 12. HTTP + BLE | `/status`, `/calculate`, `/setBlank`, `/assays`; `processBLECommand` + BLE setup. |
 | 13. SETUP + LOOP | Boot sequence, LVGL tick, `server.handleClient()`, `lv_timer_handler()`. |
@@ -262,13 +277,17 @@ Full theme/helper/screen reference: `docs/UI.md`.
   `blankRaw[18]` in raw order). Indexing `raw[]` by `WAVELENGTHS[]` position made 515 nm
   read the broadband Clear channel — a cause of creatinine reading 0.00. Full map:
   `docs/HARDWARE.md`.
-- **Creatinine/CO2 showing 0.00:** ratio kinetics return 0 unless `blankSet` is true and
-  `cal[idx].calibrated && stdDeltaA > 0`. No SD card means calibration and blank are
-  lost at reset, so run Blank → Standard (same assay) → Sample in one session after
-  every power-up. Current firmware blocks with `NO BLANK` / `NO STANDARD` and shows `--`
-  instead of 0.00; serial logs `[BLANK] raw:`, `[ABS] wl= raw[i]= blank= A= [SAT]`,
-  `[CAL] boot ...`, `[KIN] ratio ...`. `[SAT]`/65535 means the channel saturated; all
-  zeros in `[BLANK] raw:` means the I²C read failed (`[SENSOR]` lines).
+- **Creatinine/CO2 showing 0.00 / no reading:** first check the boot scan — the board
+  currently finds no AS7343 on `Wire` (SDA=2, SCL=1): `scan: none`, `0x39` NACK on the
+  touch bus, `[SENSOR] AS7343 begin failed`. Fix wiring/power (3V3, GND, SDA→GPIO2,
+  SCL→GPIO1) or report the actual pins. With a detected sensor, ratio kinetics still
+  return 0 unless `blankSet` is true and `cal[idx].calibrated && stdDeltaA > 0`. No SD
+  card means calibration and blank are lost at reset, so run Blank → Standard (same
+  assay) → Sample in one session after every power-up. Current firmware blocks with
+  `NO SENSOR` / `NO BLANK` / `NO STANDARD` and shows `--` instead of 0.00; serial logs
+  `[BLANK] raw:`, `[ABS] wl= raw[i]= blank= A= [SAT]`, `[CAL] boot ...`,
+  `[KIN] ratio ...`. `[SAT]`/65535 means the channel saturated; all zeros in
+  `[BLANK] raw:` means the sensor read failed.
 - **COM4 busy on upload/capture:** `Could not open COM4 ... Access is denied` means
   Arduino IDE's Serial Monitor (or another terminal) holds the port. Close the Serial
   Monitor, then `arduino-cli compile --upload -p COM4 ...`.

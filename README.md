@@ -68,6 +68,13 @@ the top of `chemistry_test.ino` (section 1, “PINS”).
 
 ## Running a test
 
+**Before anything else**, the sensor must be detected: the Home status line shows
+`Sensor: OK` and the boot log (`COM4`, 115200) includes `[SENSOR] AS7343 ready`.
+On the current board the scan finds no AS7343 on I²C (`[SENSOR] ... scan: none`), so
+the Home line shows `Sensor: NO`, Blank fails, and Sample reports `NO SENSOR` until the
+sensor wiring/power is fixed (see `docs/HARDWARE.md`: SDA→GPIO2, SCL→GPIO1, VIN→3V3,
+GND).
+
 1. **Blank** — select the assay, put the blank cuvette in the holder and tap **Blank**
    (Home or Calibration). The Home status line must show `Blank: OK`.
 2. **Standard** — put the assay's standard in the holder and tap **Standard**. This stores
@@ -79,10 +86,10 @@ the top of `chemistry_test.ino` (section 1, “PINS”).
    elapsed-seconds countdown and live chart while readings are taken.
 4. **Result** — the Result screen shows the value, unit, reference range and
    NORMAL/LOW/HIGH badge; **Done** returns Home. If prerequisites are missing, the screen
-   shows `NO BLANK` or `NO STANDARD` with an instruction instead of `0.00`.
+   shows `NO SENSOR`, `NO BLANK` or `NO STANDARD` with an instruction instead of `0.00`.
 
 Calibration, QC, logs and reports persist only when a FAT32 microSD card is detected
-(`SD card: OK` on Home). Without a card, repeat Blank → Standard after every power-up.
+(`SD: OK` on Home). Without a card, repeat Blank → Standard after every power-up.
 
 ## Data files on SD card
 
@@ -167,10 +174,10 @@ mounts are defined at the top of the file.
   advertises the same BLE name. The AP password is set in
   `chemistry_test.ino` (`AP_PASSWORD`) — change it before deploying a device
   anywhere beyond a bench test.
-- The current dark UI redesign and on-screen keyboards were uploaded to the board
-  (hash verified) but have not yet been visually verified on the panel; see
-  [`docs/STATUS.md`](docs/STATUS.md) for the live checklist and the latest
-  creatinine/AS7343 channel-map fix (compiled, awaiting upload).
+- The latest build (AS7343 raw-register map, `NO SENSOR`/`NO BLANK`/`NO STANDARD`
+  guards, I2C scan) is uploaded to the board; boot logs show the AS7343 is not
+  responding on I²C (SDA=2/SCL=1 scan empty), so no real measurement is possible yet.
+  See [`docs/STATUS.md`](docs/STATUS.md) for the wiring checklist and live state.
 - Assay wavelengths, reference ranges, and calibration constants live in
   the `ASSAYS[]` table in the firmware; verify them against your reagents
   and standards before relying on results.

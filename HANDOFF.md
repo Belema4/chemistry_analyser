@@ -1,15 +1,20 @@
 # BELEMA Chemistry Analyzer: Handoff
 
 Status (chemistry_test_v3.zip): NOT compiled or flashed.
-Device 2026-12-25: `chemistry_test.ino` (LVGL 9.6, commit `c5e5e6d`) is the build on COM4
-(all image hashes verified, hard reset via RTS; flash 1,724,575 B, globals 204,528 B); on-panel
-check pending. That build includes the overlay render fix (`lv_refr_now`) and `String(v, 2)`
-result text, but not the creatinine 0.00 fix below.
-Creatinine 0.00 fix in source (compiled, not yet uploaded) — AS7343 raw-register map (`WAVELENGTH_RAW_INDEX`,
-515 nm → `raw[8]` F4), one-shot `readAllChannels()`, and prerequisite guards (`NO BLANK` /
-`NO STANDARD` instead of 0.00; failed Standard/Blank rejected and not saved). Compiles
-(flash 1,727,135 B, globals 204,528 B) but the 2026-12-25 upload failed because Arduino IDE's
-Serial Monitor holds COM4; close it and re-upload. `docs/STATUS.md` has the full diagnosis.
+Device 2026-12-25: `chemistry_test.ino` at HEAD (LVGL 9.6) is the build on COM4 (all image
+hashes verified, hard reset via RTS; flash 1,727,999 B, globals 204,528 B); boot trace captured,
+on-panel check pending. Includes the overlay render fix (`lv_refr_now`), `String(v, 2)` result
+text, AS7343 raw-register map (`WAVELENGTH_RAW_INDEX`, 515 nm → `raw[8]` F4), one-shot
+`readAllChannels()`, prerequisite guards (`NO SENSOR` / `NO BLANK` / `NO STANDARD` instead of
+0.00; failed Standard/Blank rejected and not saved), boot I2C scan and `[BLANK]`/`[ABS]`/`[KIN]`/
+`[CAL]`/`[SENSOR]` Serial0 diagnostics.
+**Current blocker:** the boot scan finds no I2C device on SDA=2/SCL=1
+(`[SENSOR] Wire.begin(SDA=2,SCL=1)=1 scan: none`), 0x39 NACKs on the touch bus too, and
+`as7343.begin()` fails (`[BOOT] sensor init FAILED`). The sensor therefore returns no readings
+at all; no assay can give a real result until the AS7343 wiring/power is fixed (3V3, GND,
+SDA→GPIO2, SCL→GPIO1, or report the actual pins). Earlier firmware ignored `initSensor()`'s
+false return and still printed `sensor init done`, hiding this. `docs/STATUS.md` has the full
+diagnosis and next steps.
 The v7 candidate does not compile and was moved to `candidates/chemistry_test_v7/` (see `docs/STATUS.md`).
 v3 adds: patient age, sex, diagnosis and sample type (saved in *_v2.csv files); graph and countdown for
 endpoint tests (10 s read window) as well as kinetic; graph kept on each result until Next/Done.

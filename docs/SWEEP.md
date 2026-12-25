@@ -127,7 +127,14 @@ Pass = every line appears once, in this order, with **no** reset loop:
 [SD] SPI.begin sck=48 miso=41 mosi=47 cs=42
 [SD] SD.begin=0 or 1               (0 is acceptable here if no card inserted; Sweep 4 retests)
 [BOOT] sdReady=0 or 1              (must match SD.begin)
-[BOOT] sensor init done            (note: does NOT prove the AS7343 responded — see Sweep 6)
+[BOOT] blankSet=... blankRaw[8]=... sdReady=...
+[CAL] boot creatinine calibrated=... stdDA=... stdAct=...
+[CAL] boot co2 calibrated=... stdDA=... stdAct=...
+[SENSOR] Wire.begin(SDA=2,SCL=1)=1 scan: 0x39   (must list 0x39; "none" = no sensor on bus)
+[SENSOR] probe 0x39 on touch bus (SDA=19,SCL=45): err=2   (0 would mean sensor on touch bus)
+[SENSOR] 0x39 ID(0x5A)=0x81 (AS7343 expects 0x81) CFG0=0x..
+[SENSOR] AS7343 ready
+[BOOT] sensor init done            (printed only if as7343.begin() succeeded; FAILED otherwise)
 [BOOT] UI built
 [BOOT] WiFi AP up
 [BOOT] WebServer up
@@ -304,10 +311,10 @@ whole card contents on the PC as the restore point.
 
 | ID | Task | Who | Pass evidence |
 | --- | --- | --- | --- |
-| S4-1 | Boot with card seated: expect `[SD] SPI.begin sck=48 miso=41 mosi=47 cs=42`, `[SD] SD.begin=1`, `[BOOT] sdReady=1`; Home status shows `SD card: OK` | Owner | Boot excerpt + Home photo |
+| S4-1 | Boot with card seated: expect `[SD] SPI.begin sck=48 miso=41 mosi=47 cs=42`, `[SD] SD.begin=1`, `[BOOT] sdReady=1`; Home status shows `SD: OK` (and `Sensor: OK` once the AS7343 is detected) | Owner | Boot excerpt + Home photo |
 | S4-2 | Fresh-card first boot, then trigger writes in order a–f below, listing the card (PC reader) after boot and after step f | Owner | File listings + full text of the 4 files |
 | S4-3 | Power-cycle reboot **with the card still in**; confirm what persisted (and what did not) per the expected table below | Owner | Boot excerpt + Home/Log/QC and `/assays` evidence before vs after |
-| S4-4 | Reboot with **no card** (power off to remove): `SD.begin=0`, `sdReady=0`, Home shows `SD card: NO`, UI still runs with no reset loop | Owner | Boot excerpt + Home photo |
+| S4-4 | Reboot with **no card** (power off to remove): `SD.begin=0`, `sdReady=0`, Home shows `SD: NO` (and `Sensor: NO` until the AS7343 is detected), UI still runs with no reset loop | Owner | Boot excerpt + Home photo |
 | S4-5 | Failure/edge probes a–d below (no-card writes, corrupt JSON, long log, comma in patient ID) | Owner | Excerpts + defects `C-xx` |
 
 **S4-2 write triggers, in order** *(file behaviour from code)*:
@@ -338,7 +345,7 @@ whole card contents on the PC as the restore point.
 
 | After reboot | Expected |
 | --- | --- |
-| Home status line | `Blank: OK` (blankSet persisted), `SD card: OK`, panel count **0** (panel is RAM-only) |
+| Home status line | `Blank: OK` (blankSet persisted), `Sensor: OK`, `SD: OK`, panel count **0** (panel is RAM-only) |
 | Sodium result without re-blanking | Works from stored blank + standard (proves `calibration.json` reload) |
 | Log screen | Previous `measurements.csv` rows visible (last 20) |
 | QC screen/list | L1 target/SD and the S4-2e entry still shown (proves `qc.json` reload) |
@@ -356,7 +363,7 @@ whole card contents on the PC as the restore point.
   “SD card not ready - logs unavailable”.
 - **c. Corrupt-JSON probe (only with the backup from Preconditions):** edit
   `calibration.json` on the PC to invalid JSON (e.g. truncate it), reboot →
-  *expected:* loads fail silently to defaults (`Blank: NO`, nothing
+  *expected:* loads fail silently to defaults (`Blank: NO`, `Sensor: OK/NO` from the boot probe, nothing
   calibrated), no crash loop. Restore the backup, reboot, confirm recovery.
 - **d. Long-log probe:** run Sample a few more times until
   `measurements.csv` exceeds ~2 KB, open Log → *expected:* last 20 lines
