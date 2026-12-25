@@ -1,9 +1,15 @@
 # BELEMA Chemistry Analyzer: Handoff
 
 Status (chemistry_test_v3.zip): NOT compiled or flashed.
-Device 2026-12-25: `chemistry_test.ino` (LVGL 9.6, commit `c5e5e6d`) was uploaded to COM4 via arduino-cli
-(all image hashes verified, hard reset via RTS; flash 1,724,575 B, globals 204,528 B); on-panel check
-pending. That build includes the overlay render fix (`lv_refr_now`) and `String(v, 2)` result text.
+Device 2026-12-25: `chemistry_test.ino` (LVGL 9.6, commit `c5e5e6d`) is the build on COM4
+(all image hashes verified, hard reset via RTS; flash 1,724,575 B, globals 204,528 B); on-panel
+check pending. That build includes the overlay render fix (`lv_refr_now`) and `String(v, 2)`
+result text, but not the creatinine 0.00 fix below.
+Creatinine 0.00 fix in source (compiled, not yet uploaded) — AS7343 raw-register map (`WAVELENGTH_RAW_INDEX`,
+515 nm → `raw[8]` F4), one-shot `readAllChannels()`, and prerequisite guards (`NO BLANK` /
+`NO STANDARD` instead of 0.00; failed Standard/Blank rejected and not saved). Compiles
+(flash 1,727,135 B, globals 204,528 B) but the 2026-12-25 upload failed because Arduino IDE's
+Serial Monitor holds COM4; close it and re-upload. `docs/STATUS.md` has the full diagnosis.
 The v7 candidate does not compile and was moved to `candidates/chemistry_test_v7/` (see `docs/STATUS.md`).
 v3 adds: patient age, sex, diagnosis and sample type (saved in *_v2.csv files); graph and countdown for
 endpoint tests (10 s read window) as well as kinetic; graph kept on each result until Next/Done.

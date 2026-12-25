@@ -66,6 +66,24 @@ the top of `chemistry_test.ino` (section 1, “PINS”).
   `6E400001-B5A3-F393-E0A9-E50E24DCCA9E`) accepting the same style of
   commands for remote control and result export.
 
+## Running a test
+
+1. **Blank** — select the assay, put the blank cuvette in the holder and tap **Blank**
+   (Home or Calibration). The Home status line must show `Blank: OK`.
+2. **Standard** — put the assay's standard in the holder and tap **Standard**. This stores
+   the calibration for the active assay. Creatinine and CO₂ use the ratio method and
+   require a valid Standard (positive ΔA) before a numeric result can be produced; a
+   failed Standard is rejected and does not overwrite the previous calibration.
+3. **Sample** — put the sample in the holder and tap **Sample**. Kinetic assays
+   (creatinine, CO₂, AST/ALT, ALP, GGT, amylase, lipase) show an Analysis screen with an
+   elapsed-seconds countdown and live chart while readings are taken.
+4. **Result** — the Result screen shows the value, unit, reference range and
+   NORMAL/LOW/HIGH badge; **Done** returns Home. If prerequisites are missing, the screen
+   shows `NO BLANK` or `NO STANDARD` with an instruction instead of `0.00`.
+
+Calibration, QC, logs and reports persist only when a FAT32 microSD card is detected
+(`SD card: OK` on Home). Without a card, repeat Blank → Standard after every power-up.
+
 ## Data files on SD card
 
 | File                | Contents                         |
@@ -151,7 +169,8 @@ mounts are defined at the top of the file.
   anywhere beyond a bench test.
 - The current dark UI redesign and on-screen keyboards were uploaded to the board
   (hash verified) but have not yet been visually verified on the panel; see
-  [`docs/STATUS.md`](docs/STATUS.md) for the live checklist.
+  [`docs/STATUS.md`](docs/STATUS.md) for the live checklist and the latest
+  creatinine/AS7343 channel-map fix (compiled, awaiting upload).
 - Assay wavelengths, reference ranges, and calibration constants live in
   the `ASSAYS[]` table in the firmware; verify them against your reagents
   and standards before relying on results.

@@ -99,16 +99,38 @@ SD.begin(42);
 - Sensor/display/touch are unaffected by a missing card; only calibration/QC/log/report
   persistence is skipped (`if (!sdReady) return`).
 
-## AS7343 sensor (`initSensor`, `readAllChannels`)
+## AS7343 sensor (`initSensor`, `readAllChannels`, `wavelengthToChannel`)
 
 - `Wire` on SDA=2, SCL=1. `as7343.setGain(AS7343_GAIN_256X)`, `setATIME(29)`,
-  `setASTEP(599)`.
-- Readout: `startMeasurement()`, poll `dataReady()` for up to 500 ms (1 ms delays),
-  then `readAllChannels(out[18])`.
-- Firmware spectral channel center wavelengths (`WAVELENGTHS[12]`):
-  405, 425, 450, 475, 515, 550, 555, 600, 640, 690, 745, 855 nm.
-- `wavelengthToChannel()` picks the nearest of the 12; `rawToAbsorbance()` computes
-  `-log10(raw / blankRaw[ch])`, clamped at 0, returns 0 if blank is not set or values ≤ 1.
+  `setASTEP(599)` (~50 ms integration).
+- Readout: one-shot `as7343.readAllChannels(out[18])` — the library starts the
+  measurement, waits up to 1000 ms for AVALID, burst-reads all 18 registers and stops.
+  A failed read zeroes `out[]` and logs `[SENSOR] readAllChannels failed`. `setup()`
+  logs `[SENSOR] AS7343 ready`, `[SENSOR] AS7343 begin failed`, or
+  `[BOOT] sensor init FAILED`.
+- **Raw register order is hardware auto-SMUX order, NOT wavelength order**
+  (Adafruit_AS7343 `DESIGN.md`): index 0 FZ 450, 1 FY 555, 2 FXL 600, 3 NIR 855,
+  4 VIS_TL_0, 5 VIS_BR_0, 6 F2 425, 7 F3 475, 8 F4 515, 9 F6 640, 10 VIS_TL_1,
+  11 VIS_BR_1, 12 F1 405, 13 F7 690, 14 F8 745, 15 F5 550, 16 VIS_TL_2, 17 VIS_BR_2.
+- Firmware assay wavelengths `WAVELENGTHS[12]` = 405, 425, 450, 475, 515, 550, 555,
+  600, 640, 690, 745, 855 nm map through `WAVELENGTH_RAW_INDEX[12]` to raw register
+  indices 12, 6, 0, 7, 8, 15, 1, 2, 9, 13, 14, 3. `wavelengthToChannel(wl)` returns
+  the raw index. Example: 515 nm (creatinine/calcium) → `raw[8]` = F4 515 nm. Before
+  the 2026-12-25 fix the code used `raw[4]` = VIS_TL_0 Clear, i.e. every assay read a
+  different photodiode than its nominal wavelength (the `R-01` mismatch).
+- `rawToAbsorbance(raw, ch)` computes `-log10(raw / blankRaw[ch])`, clamped at 0,
+  returns 0 if `blankSet` is false or raw/blank ≤ 1. `blankRaw[18]` is stored in the
+  same raw-register order as `readAllChannels()`.
+- `Serial0` diagnostics (115200): `[BLANK] raw: <18 values>`, `[ABS] wl=.. raw[i]=..
+  blank=.. A=.. [SAT]` per read, `[CAL] boot creatinine|co2 calibrated=.. stdDA=..
+  stdAct=..`, `[CAL] <key> kinetic|endpoint ...`, `[KIN] ratio <key> dA=.. stdDA=..
+  stdAct=.. cal=.. -> ..`.
+- Prerequisites: `blankSet` is required before any Sample/Standard/QC measurement.
+  Creatinine and CO2 (ratio kinetics) also need a Standard calibration with
+  `stdDeltaA > 0`; otherwise the UI reports `NO BLANK` / `NO STANDARD` instead of
+  0.00. A Standard is rejected (not saved) when there is no blank, endpoint
+  absorbance ≤ 0, or kinetic ΔA ≤ 0. Without a detected SD card nothing persists
+  across resets, so Blank + Standard must be repeated after each power-up.
 
 ## Pin history (do not regress)
 

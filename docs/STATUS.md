@@ -1,6 +1,6 @@
 # Status — Belema Chemistry Analyzer firmware
 
-_Last updated: 2026-12-25 (main, after `3a6c419`)_
+_Last updated: 2026-12-25 (main, creatinine 0.00 diagnosis fix)_
 
 Legend: **[VERIFIED]** = backed by compiler output, uploaded build, or captured serial
 log. **[NOT FLASHED]** = compiled but not yet exercised on the device.
@@ -10,10 +10,11 @@ log. **[NOT FLASHED]** = compiled but not yet exercised on the device.
 
 | Area | State | Evidence |
 | --- | --- | --- |
-| Current source compiles | **[VERIFIED]** | `arduino-cli compile` (FQBN in `AGENTS.md`): flash `1,724,575` bytes (51% of `3,342,336`); globals `204,528` bytes (62% of `327,680`), `123,152` bytes left for runtime heap/local variables. |
+| Current source compiles | **[VERIFIED]** | `arduino-cli compile` (FQBN in `AGENTS.md`) after the AS7343 raw-index map + prerequisite guards: flash `1,727,135` bytes (51% of `3,342,336`); globals `204,528` bytes (62% of `327,680`), `123,152` bytes left for runtime heap/local variables. Compile-only — upload failed because COM4 was busy (see below). |
 | Live kinetic analysis graph (`scr_analysis`) | **[VERIFIED (uploaded; visual pending)]** | `arduino-cli compile` (FQBN in `AGENTS.md`): kinetic waits run through `waitForMs()` (50 ms `delay()` loop, no blocking `delay()` for the whole wait); the `scr_analysis` overlay shows a header ("Analysis" / "Kinetic run in progress"), an elapsed-seconds countdown label and a scatter chart (X 0–120 s, Y 0–1000 in absorbance×100 units); points appended at each kinetic reading (creatinine 30/120 s, CO₂ 0/60/120 s, other kinetics 0 s/interval s). Each wait iteration, each point and both screen switches force a render with `lv_refr_now(NULL)` — `lv_timer_handler()` returns immediately when called from inside an LVGL event callback (its `already_running` guard), which is why the overlay never appeared before. Uploaded to COM4 at commit `c5e5e6d`; on-panel visual check pending. |
 | Result value text | **[VERIFIED (uploaded; visual pending)]** | `lbl_result_value` is filled with `String(v, 2)` instead of `lv_label_set_text_fmt(..., "%.2f", v)`: LVGL's built-in printf has float support off (`LV_USE_FLOAT 0` in `lv_conf.h`), so `%f` printed a literal `f` on the result screen. Uploaded to COM4 at commit `c5e5e6d`; on-panel check pending. |
-| Current firmware upload (commit `c5e5e6d`) | **[VERIFIED (uploaded; visual pending)]** | `arduino-cli compile --upload -p COM4` (FQBN in `AGENTS.md`): bootloader, partitions, boot_app0 and app images all `Hash of data verified.`, `Hard resetting via RTS pin...`; flash `1,724,575` B (51%), globals `204,528` B (62%). This is `chemistry_test.ino` at `c5e5e6d` (latest `origin/main`: overlay render fix + `String(v, 2)` result text + v7 candidate moved out of the sketch root). Boot trace / on-panel check pending. |
+| Current firmware upload (commit `c5e5e6d`) | **[VERIFIED (uploaded; visual pending)]** | `arduino-cli compile --upload -p COM4` (FQBN in `AGENTS.md`): bootloader, partitions, boot_app0 and app images all `Hash of data verified.`, `Hard resetting via RTS pin...`; flash `1,724,575` B (51%), globals `204,528` B (62%). This is `chemistry_test.ino` at `c5e5e6d` (overlay render fix + `String(v, 2)` result text + v7 candidate moved out of the sketch root). It does **not** include the creatinine fix below. Newer build flash `1,727,135` B compiles but the upload on 2026-12-25 failed: esptool `Could not open COM4, the port is busy ... Access is denied` — close the Arduino IDE Serial Monitor to release COM4, then re-upload. |
+| Creatinine 0.00 diagnosis + fix | **[VERIFIED (code/library analysis, compile); NOT FLASHED]** | Three independent causes of Result 0.00: (1) **wrong photodiode** — 515 nm was read from `raw[4]` (VIS_TL_0 Clear) because `WAVELENGTHS[12]` was treated as sorted; the Adafruit library returns raw registers in auto-SMUX order (515 nm = `raw[8]` F4). Fixed with `WAVELENGTH_RAW_INDEX[12]` mapping (`docs/HARDWARE.md`). (2) **no valid calibration** — `calculateKineticRatio()` returns 0 unless `cal[idx].calibrated && stdDeltaA > 0`; creatinine/CO2 need a Standard run (same session if no SD card persists it; `ASSAYS[]` has `stdDeltaA = 0`). (3) **no blank** — `!blankSet` makes `rawToAbsorbance()` return 0 for every read. Fix: Sample/QC are now blocked with `NO BLANK` / `NO STANDARD` (Result screen shows `--` + instruction, badge red, nothing logged) instead of 0.00; Standard is rejected and not saved if blank is missing, endpoint abs ≤ 0, or kinetic ΔA ≤ 0 (a failed repeat no longer overwrites calibration); Blank fails if all 18 raw values are 0. Serial diagnostics added: `[BLANK] raw: 18 values`, `[ABS] wl= raw[i]= blank= A= [SAT]`, `[KIN] ratio ...`, `[CAL] boot creatinine|co2 ...`, `[SENSOR]` init/read failures. |
 | v7 candidate (`candidates/chemistry_test_v7/chemistry_test_v7.ino`) | **[VERIFIED: DOES NOT COMPILE]** | Moved out of the sketch root into its own sketch folder (a sibling `.ino` is concatenated into `chemistry_test.ino` by Arduino and produces redefinition errors on every symbol). Standalone compile on 2026-12-25 fails: missing `WestgardResult`, `maxst_add_btn`/`buf`/`e`/`item` undeclared in `refreshQCList()`, `timingRefreshFields()` undeclared, `lv_obj_get_user_data` given the event object instead of `lv_event_get_target(e)`, left over pre-v9 API (`lv_scr_load`, `Arduino_ST7701_RGBPanel`, old `Arduino_ESP32RGBPanel` constructor arity, `fillScreen(BLACK)`), plus old SD pins 33/25/26/27 (GPIO26 = PSRAM CS) and old "Chemistry Analyzer" branding. Not flashable; base is the pre-redesign firmware. |
 | Live kinetic analysis graph build upload | **[VERIFIED (uploaded; visual pending)]** | `arduino-cli compile --upload -p COM4` (FQBN in `AGENTS.md`): all image writes ended with `Hash of data verified.` and `Hard resetting via RTS pin...`; flash `1,724,459` B (51%), globals `204,528` B (62%). Boot trace and on-panel visual pass pending. |
 | Display + touch bring-up | **[VERIFIED]** | Pre-redesign build (`chem_build10`) uploaded to COM4, booted past `[DISP] gfx ready` and `[TOUCH] GT911 ready at 0x5D`; touch presses printed `[TOUCH] PRESS x=.. y=..`. |
@@ -21,7 +22,7 @@ log. **[NOT FLASHED]** = compiled but not yet exercised on the device.
 | SD pin remap | **[VERIFIED (no card)]** | `[SD] SPI.begin sck=48 miso=41 mosi=47 cs=42`, `[SD] SD.begin=0` — no card/failure at last boot; GPIO26 removed. Needs a real FAT32 card to confirm `SD.begin=1`. |
 | Dark LVGL UI redesign (`2cd1708`) | **[VERIFIED (uploaded; visual pending)]** | Uploaded to COM4 (hash verified); not yet viewed on the 480×480 panel. |
 | On-screen keyboards (`kb_patient`, `kb_qc`) | **[NOT FLASHED]** | Present in source, compile clean; not tapped on device. |
-| Creatinine 177 standard end-to-end | **[UNVERIFIED]** | Code uses `(A120 - A30)test / (A120 - A30)std * 177` with `stdActivity = 177.0` and `stdDeltaA = 0.010`; needs a calibrated standard on SD to produce results. |
+| Creatinine 177 standard end-to-end | **[UNVERIFIED]** | Code uses `(A120 - A30)test / (A120 - A30)std * 177` with `stdActivity = 177.0`; `stdDeltaA` comes from a creatinine Standard run with ΔA > 0 (`ASSAYS[]` default is 0, not 0.010). Needs Blank + Standard (same session unless SD persists calibration) and S6-1 bench confirmation of raw[8]=F4 515 nm. Without Standard the UI now shows `NO STANDARD`/`--` instead of 0.00; the last upload (`c5e5e6d`) still shows 0.00. |
 
 ## What changed in the last handoff (`2cd1708`)
 
@@ -56,39 +57,68 @@ log. **[NOT FLASHED]** = compiled but not yet exercised on the device.
    wait — only the explicit `lv_refr_now()` draws the overlay and new points. Sensor
    reads between waits still block briefly (up to ~500 ms for AS7343 data), and the main
    `loop()` (HTTP client handling) is not serviced during a kinetic wait. Don't treat the
-   UI as frozen/crashed.
+   UI as frozen/crashed. Preconditions (`NO BLANK` / `NO STANDARD`) are checked before
+   `runKinetic`, so blocked runs return immediately without the 30/120 s wait.
 4. **Never pass `%f` to `lv_label_set_text_fmt` / LVGL label formatting**: the sketch's
    `lv_conf.h` has `LV_USE_FLOAT 0`, so LVGL's built-in printf prints a literal `f` for
    `%f` (the result screen showed only "f"). Format floats with `String(v, 2)` or a
    `snprintf` buffer and call `lv_label_set_text` (the ESP32 `snprintf` handles floats).
    The same applies to `lv_chart_set_value_string`-style callbacks.
 5. **SD card not yet detected** in boot trace (`SD.begin=0`). Check card is FAT32, seated,
-   and wiring on 42/47/41/48. Without SD, calibration/QC/logs/reports do not persist.
+   and wiring on 42/47/41/48. Without SD, calibration/QC/logs/reports do not persist, so
+   a power cycle clears Blank and all Standards and must be followed by Blank → Standard
+   (creatinine/CO2) in the same session. The home status line shows `SD card: NO`.
 6. **Mode-specific deadlocks to avoid**: native USB CDC (`USBMode=hwcdc`/`CDCOnBoot=cdc`)
    claims GPIO19 (touch SDA). Keep `USBMode=default,CDCOnBoot=default`.
 7. **`Serial` is USB-OTG** and invisible on COM4; all boot diagnostics must use `Serial0`.
 8. **Assay table sanity**: `tbili`/`dbili` carry placeholder fields (`stdAbs`/`stdConc` =
    0, hardcoded factors 185/246 used); `co2_end` has `stdAbs=0`; verify assay table
    values against reagents before trusting results.
+9. **Creatinine/CO2 need a Standard run after Blank**: the ratio methods return 0 (and
+   the pre-fix UI showed 0.00) when `blankSet` is false or no valid Standard calibration
+   (`calibrated && stdDeltaA > 0`) exists. With no SD card, repeat Blank → Standard
+   after each power-up. In the c5e5e6d build on the device this still silently shows
+   0.00; the compiled but not-yet-uploaded fix shows `NO BLANK` / `NO STANDARD`.
+10. **Never index AS7343 `raw[]` by wavelength-table position**: `readAllChannels()`
+    returns SMUX register order; use `WAVELENGTH_RAW_INDEX[]`. 515 nm is `raw[8]` (F4),
+    not `raw[4]` (VIS_TL_0 Clear). `blankRaw[18]` is stored in raw-register order.
+11. **COM4 busy on upload**: esptool `Could not open COM4 ... Access is denied` means
+    another process (usually Arduino IDE Serial Monitor) holds the port; close the
+    monitor, then re-run `arduino-cli compile --upload -p COM4`. The same lock blocks
+    opening a capture port until the monitor is closed.
 
 ## Next steps (in order)
 
-1. Capture the UART0 boot trace for the uploaded `2cd1708` build; confirm `[BOOT] BLE up - READY`
-   and no `TG1WDT_SYS_RST` loop.
-2. Visual pass on every screen at 480×480: Home, Select Assay, Patient (+ keyboard),
-   Calibration, QC (+ number keyboard), Log, Result, Panel Builder, Panel Report.
-3. Interaction pass: tile navigation, patient save/cancel, QC set targets + run level,
-   blank + standard, sample → result → done, panel add/remove + run panel.
-4. Insert FAT32 card; verify `[SD] SD.begin=1` and persistence of `/calibration.json`,
+1. Close the Arduino IDE Serial Monitor (it is holding COM4), upload the creatinine
+   0.00 fix build (source compiles, flash `1,727,135` B) to COM4, and capture the
+   `[BOOT]`, `[SENSOR]`, `[CAL] boot`, `[BOOT] blankSet=... blankRaw[8]=...` lines.
+2. Reproduce/diagnose the 0.00 path on the panel: Home → Sample with Creatinine before
+   Blank/Standard must show `NO BLANK` or `NO STANDARD` with `--` (no 120 s run, no log
+   row). Then Blank (capture `[BLANK] raw:` values; check `raw[8]` fits 1..65534), select
+   Creatinine, Standard with the 177 µmol/L standard (`[ABS] wl=515 raw[8]=...`,
+   `[CAL] creatinine kinetic stdDeltaA=...`), then Sample (`[KIN] ratio ...
+   -> value`). If `raw[8]` is 0 the sensor read failed; `[SAT]`/65535 means saturated.
+3. Capture the full UART0 boot trace of the uploaded build; confirm `[BOOT] BLE up -
+   READY`, `SD.begin` state and no `TG1WDT_SYS_RST` loop.
+4. Visual pass on every screen at 480×480: Home, Select Assay, Patient (+ keyboard),
+   Calibration, QC (+ number keyboard), Log, Result (numeric value, NO BLANK/NO
+   STANDARD blocked states), Panel Builder, Panel Report. Also re-check the kinetic
+   analysis overlay/countdown/chart during the Standard/Sample runs.
+5. Interaction pass: tile navigation, patient save/cancel, QC set targets + run level
+   (+ blocked QC pill when no blank/standard), panel add/remove + run panel.
+6. Insert FAT32 card; verify `[SD] SD.begin=1` and persistence of `/calibration.json`,
    `/qc.json`, `/measurements.csv`, `/reports.csv` across reboot.
-5. Recalibrate creatinine with 177 µmol/L standard; measure and compare.
-6. Monitor heap (`lv_mem_monitor()`, `ESP.getFreeHeap()`) with Wi-Fi + BLE connected.
-7. Backlog: Levey-Jennings chart; status indicator for SD/touch/calibration on screen.
+7. Recalibrate creatinine with 177 µmol/L standard; measure and compare (Sweep 6 S6-1
+   confirms the channel map on hardware before trusting numbers).
+8. Monitor heap (`lv_mem_monitor()`, `ESP.getFreeHeap()`) with Wi-Fi + BLE connected.
+9. Backlog: Levey-Jennings chart; status indicator for SD/touch/calibration on screen.
 
 ## Verification log
 
 | Date | Action | Result |
 | --- | --- | --- |
+| 2026-12-25 | Upload attempt of the creatinine 0.00 fix build (`chemistry_test.ino`, flash `1,727,135` B) via `arduino-cli compile --upload -p COM4` | **FAILED**: esptool `Could not open COM4, the port is busy or doesn't exist` / `PermissionError(13, 'Access is denied.')`. Arduino IDE (PID 10436) holds COM4 (Serial Monitor). No upload; the device still runs `c5e5e6d`. Close the Serial Monitor and re-run the upload. |
+| 2026-12-25 | `arduino-cli compile` after AS7343 raw-register index map (`WAVELENGTH_RAW_INDEX[12]`), one-shot `readAllChannels()` via the library, prerequisite guards (`NO BLANK` / `NO STANDARD`), failed-Standard rejection, and `[BLANK]`/`[ABS]`/`[KIN]`/`[CAL]`/`[SENSOR]` `Serial0` diagnostics | Pass: flash `1,727,135` B (51%), globals `204,528` B (62%), RAM `123,152` B left. **[NOT FLASHED]** (COM4 busy). Code-level diagnosis of creatinine 0.00: wrong raw channel for 515 nm + uncalibrated ratio returns 0 + no blank returns 0. |
 | 2026-12-25 | Upload `c5e5e6d` (latest `origin/main`, `chemistry_test.ino`, LVGL 9.6) via `arduino-cli compile --upload -p COM4 ... --build-path ...` | `Hash of data verified.` for bootloader, partitions, boot_app0 and app; `Hard resetting via RTS pin...`; flash 1,724,575 B (51%), globals 204,528 B (62%). Upload complete; boot trace / on-panel verification pending (capture `[BOOT]` and a Creatinine run with the analysis overlay + result screen). |
 | 2026-12-25 | `arduino-cli compile` of `chemistry_test.ino` after moving the v7 candidate to `candidates/chemistry_test_v7/` (sketch root back to one `.ino`) | Pass: flash 1,724,575 B (51%), globals 204,528 B (62%), RAM 123,152 B left. Before the move the same compile failed with redefinition of every symbol (v7 `.ino` concatenated into the sketch). |
 | 2026-12-25 | Standalone compile of `chemistry_test_v7.ino` (temp sketch folder with `lv_conf.h` copy, LVGL 9.6.1) | **FAIL** (first compile attempt of the v7 candidate): `WestgardResult` does not name a type; undeclared `maxst_add_btn`/`buf`/`e`/`item` in `refreshQCList`; `timingRefreshFields()` undeclared; `lv_obj_get_user_data(lv_event_get_target(e))` passes `void*`; `lv_scr_load`/`Arduino_ST7701_RGBPanel`/38-arg `Arduino_ESP32RGBPanel`/`BLACK` not available on the installed GFX/LVGL versions. Candidate is not buildable. |
@@ -105,8 +135,8 @@ log. **[NOT FLASHED]** = compiled but not yet exercised on the device.
 | 2026-12-24 | Sweep 3 interaction script prepared | **[NOT RUN]** nine-point touch-coordinate sweep, navigation matrix, patient/QC keyboard step scripts (incl. code-predicted behaviours to confirm: patient CANCEL stays without reverting text; QC CANCEL keeps typed text; empty QC Set saves 0.0/0.0 with a “saved” pill) written into `docs/SWEEP.md` §Sweep 3 and tracked as `DEVICE-TODO.md` D-S3. No touch/keyboard behaviour claimed verified. |
 | 2026-12-24 | Sweep 4 SD/persistence script prepared | **[NOT RUN]** six ordered write triggers with expected file contents, reboot-persistence table (incl. RAM-only panel/report history), no-card behaviour, and probes (silent no-card saves, corrupt-JSON recovery, >2 KB log seek, comma-in-patient-ID CSV break) written into `docs/SWEEP.md` §Sweep 4 and tracked as `DEVICE-TODO.md` D-S4. No SD persistence claimed verified; earlier `SD.begin=0` state stands. |
 | 2026-12-24 | Sweep 5 workflow smoke script prepared | **[NOT RUN]** sessionised bench script (A: Urea endpoint incl. pre-standard probe, AST 60 s kinetic, Creatinine 30 s/120 s ratio vs 177; B: CO2 reversed-sign ratio, endpoint-only Panel, Sodium QC no-target/Westgard-rule probes; C+: 28-assay matrix with per-assay code-path notes) written into `docs/SWEEP.md` §Sweep 5, tracked as `DEVICE-TODO.md` D-S5. Code-predicted behaviours flagged for confirmation (pre-calibration endpoint defaults, code 3-1s vs documented 4-1s, no-target QC = OK). No assay result claimed verified. |
-| 2026-12-24 | Sweep 6 sensor bench script prepared | **[NOT RUN]** code/library analysis predicts the firmware `WAVELENGTHS[12]` table (sorted assumption) mismatches the AS7343 18CH auto-SMUX readout order (FZ/FY/FXL/NIR/Clear×2/F2/F3/F4/F6/…), i.e. every assay may read a different physical photodiode than named (true 405/550/690/745 at unreachable indices 12–15). Bench script (12-setting channel map per coloured standard, dilution linearity, 10× repeatability, 15-min drift) written into `docs/SWEEP.md` §Sweep 6, tracked as `DEVICE-TODO.md` D-S6; defects `R-01…R-07`, fix deferred to Epic A. No channel mapping claimed verified either way pending bench evidence. |
+| 2026-12-24 | Sweep 6 sensor bench script prepared | **[NOT RUN]** code/library analysis predicts the firmware `WAVELENGTHS[12]` table (sorted assumption) mismatches the AS7343 18CH auto-SMUX readout order (FZ/FY/FXL/NIR/Clear×2/F2/F3/F4/F6/…), i.e. every assay may read a different physical photodiode than named (true 405/550/690/745 at unreachable indices 12–15). Bench script (12-setting channel map per coloured standard, dilution linearity, 10× repeatability, 15-min drift) written into `docs/SWEEP.md` §Sweep 6, tracked as `DEVICE-TODO.md` D-S6; defects `R-01…R-07`, fix deferred to Epic A. No channel mapping claimed verified either way pending bench evidence. Follow-up 2026-12-25: firmware now maps `WAVELENGTHS[]` → raw registers via `WAVELENGTH_RAW_INDEX[12]` (515 nm → `raw[8]` F4) and the library's one-shot `readAllChannels()` is used directly; compile-verified only, S6-1 bench confirmation still pending. |
 | 2026-12-24 | Sweep 7 heap/stability script prepared | **[NOT RUN]** verified by grep that the sketch has zero heap/watchdog instrumentation today. `docs/SWEEP.md` §Sweep 7 now specs the S7-0 logging patch verbatim (LVGL mem monitor on, RTC-NOINIT boot counter surviving watchdog resets, 10 s `[HEAP]` Serial0 line reusing loop()'s tick variable — own commit when the bench session starts) plus baseline-state captures, 15-min UI-cycling soak, assay-run soak watching the 30–120 s kinetic waits for resets, API load, and 60-min idle endurance; tracked as `DEVICE-TODO.md` D-S7, defects `H-01…H-05`. No stability claim made. |
 | 2026-12-24 | Sweep 8 API compatibility script prepared | **[NOT RUN]** code-verified contract: four HTTP handlers all-200 with no auth and no error signalling (pre-blank `/calculate` = 200 + `0.000000`; Python consumers must check `blank_set`); BLE set is larger with reduced shapes (no `blank_set`, `{key,name}`-only assays in one notify → MTU truncation risk) plus `PATIENT` (unbounded vs the 256 B `/status` doc), `ASSAY`, `MEASURE`, `RUN_PANEL`, `QC_L1…3`. Full HTTP+BLE capture script with edge/negative probes written into `docs/SWEEP.md` §Sweep 8, tracked as `DEVICE-TODO.md` D-S8; payload risks `A-01…A-05` to be hunted on device. No API compliance claimed; AP password still hardcoded `analyzer123` (Epic B). |
-| 2026-12-24 | Sweep 9 calibration/QC integrity script prepared | **[NOT RUN]** code audit vs HANDOFF §6c: auto-store + repeat-replace implemented; failed-standard guard absent — unconditional save overwrites prior calibration (F1 no-blank demo: `stdAbs=0.0` + `calibrated:true` stored, silently masked by table-default fallback in `calculateEndpoint`); no date fields in calibration/QC schemas and no RTC, so expiry is unenforceable; no wavelength editing/approval anywhere (nominal assay distances ≤10 nm, but 35–380 nm/Clear if Sweep 6 confirms `R-01`); AST/ALT colorimetric run on built-in tables pending owner provenance verdict; Wi-Fi password changeable+stored unimplemented. Reversible demo script (backup S9-0 → restore/verify S9-9) written into `docs/SWEEP.md` §Sweep 9, tracked as `DEVICE-TODO.md` D-S9; defects `K-01…K-07` queued for Epic B. No integrity rule claimed verified. (Also fixed the stale Sweep 4 tracker row to ◐.) |
+| 2026-12-24 | Sweep 9 calibration/QC integrity script prepared | **[NOT RUN]** code audit vs HANDOFF §6c: auto-store + repeat-replace implemented; failed-standard guard absent — unconditional save overwrites prior calibration (F1 no-blank demo: `stdAbs=0.0` + `calibrated:true` stored, silently masked by table-default fallback in `calculateEndpoint`); no date fields in calibration/QC schemas and no RTC, so expiry is unenforceable; no wavelength editing/approval anywhere (nominal assay distances ≤10 nm, but 35–380 nm/Clear if Sweep 6 confirms `R-01`); AST/ALT colorimetric run on built-in tables pending owner provenance verdict; Wi-Fi password changeable+stored unimplemented. Reversible demo script (backup S9-0 → restore/verify S9-9) written into `docs/SWEEP.md` §Sweep 9, tracked as `DEVICE-TODO.md` D-S9; defects `K-01…K-07` queued for Epic B. No integrity rule claimed verified. (Also fixed the stale Sweep 4 tracker row to ◐.) Follow-up 2026-12-25: Standard saves now reject no-blank / abs ≤ 0 / ΔA ≤ 0 without overwriting (code compiled, not flashed), Blank rejects all-zero reads, and uncalibrated ratio kinetics report `NO STANDARD` instead of 0.00; dates, wavelength approval and Wi-Fi password storage remain open. |
 | 2026-12-25 | v7.0 candidate: editable kinetic timing window | **[NOT COMPILED]** per-assay read times (t1/t2 seconds, defaults creatinine 30/120, CO2 0/120, other kinetics 0/interval) editable on-device via Calibration → Timing and persisted in Preferences `timing` keyed by assay name; both kinetic paths (tick engine, API/BLE `measureAssay` + standard calibration) now use kinT1/kinT2 with factor interval = t2−t1, fixing the CO2 tick-deadline ΔA≈0 flaw and the fixed 30 s+90 s API timing. Timing screen carries its own LVGL keyboard (v7.0 has none elsewhere — Patient/QC textareas remain keyboardless, for Sweep 3). `chemistry_test.ino` unchanged. Awaiting Sweep 1 compile/upload on lab PC; no timing behaviour claimed verified. |

@@ -507,6 +507,13 @@ command returns the same maths). Water and developed standards only.
 > kinetic factors and lookup tables cannot be trusted until the mapping
 > is fixed. Fixing it is out of scope for this sweep (separate commit;
 > Epic A input) — Sweep 6 proves the true map on the bench.
+>
+> **Update 2026-12-25:** firmware now maps `WAVELENGTHS[]` through
+> `WAVELENGTH_RAW_INDEX[12]` (e.g. 515 nm → `raw[8]` F4, 405 nm → `raw[12]` F1)
+> and uses the library's one-shot `readAllChannels()`; see `docs/HARDWARE.md`.
+> The predicted R-01 mismatch is therefore fixed in code (compile-verified, not
+> yet flashed); S6-1 remains the hardware confirmation that the library order
+> and the physical channels agree.
 
 ### S6-0 Session header + pipeline sanity (10 min)
 
@@ -636,8 +643,10 @@ material). Skip if the optical path is enclosed.
 (`R-01` channel-map mismatch, `R-02` blank clip/headroom, `R-03`
 saturation plateau, `R-04` repeatability, `R-05` drift, `R-06` pipeline
 guard/timing, `R-07` ambient leak) to this section/`STATUS.md`; Epic A
-inherits the mapping fix. Sweep 6 passes when the true map is proven and
-repeatability/drift are quantified — not merely when they look small.
+inherits the mapping fix (code map landed 2026-12-25: `WAVELENGTH_RAW_INDEX`,
+see `docs/HARDWARE.md`; S6-1 still confirms it on hardware). Sweep 6 passes
+when the true map is proven and repeatability/drift are quantified — not merely
+when they look small.
 
 ## Sweep 7 — Heap and stability
 
@@ -1006,7 +1015,11 @@ firmware audit: zero writes to `ASSAYS[].wavelength`); `/calculate`
 accepts arbitrary wavelengths and snaps silently with no approval
 concept (S8-3 evidence). Agent-computed distances from `ASSAYS[]`
 (physical centres per Adafruit AS7343 enum; last column **conditional**
-on Sweep 6 confirming the `R-01` predicted map):
+on Sweep 6 confirming the `R-01` predicted map; this table reflects the
+pre-2026-12-25 firmware before `WAVELENGTH_RAW_INDEX` — with the code map,
+nominal 405→F1, 425→F2, 450→FZ, 475→F3, 515→F4, 550→F5, 555→FY, 600→FXL,
+640→F6, 690→F7, 745→F8, 855→NIR, leaving only sodium 415 nm at 10 nm and
+all other assays at 0 nm nominal distance):
 
 | Assay group | Nominal WL | Nominal nearest distance | If R-01 confirmed: physical channel read | Physical distance |
 | --- | --- | --- | --- | --- |

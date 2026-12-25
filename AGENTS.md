@@ -70,9 +70,12 @@ references live in `docs/`.
 - **Creatinine calculation:** `runKinetic("creatinine")` waits 30 s then reads A30, waits
   90 s then reads A120; ratio =
   `(A120 - A30)_test / (A120 - A30)_standard × 177.0`.
-  `stdActivity = 177.0` is set in the `ASSAYS[]` table; `stdDeltaA` comes from SD
-  calibration. A calibration saved before the fix may contain `stdActivity = 0` — re-run
-  Standard with a 177 µmol/L standard before trusting results.
+  `stdActivity = 177.0` is set in the `ASSAYS[]` table; `stdDeltaA` comes from the
+  Standard calibration and must be > 0. A zero/negative-ΔA Standard, an endpoint
+  standard with absorbance ≤ 0, or a Standard with no blank is rejected and not saved.
+  Ratio kinetics (creatinine, CO2) report `NO STANDARD` (not 0.00) until calibrated, and
+  every assay reports `NO BLANK` until a blank exists. A 515 nm read must use raw
+  register index 8 (`F4`), never index 4 (`VIS_TL_0` Clear) — see the raw map below.
 - **LVGL tick:** `loop()` must call `lv_tick_inc(now - lastTick)` before
   `lv_timer_handler()`, otherwise timers/animations/touch tight loops stall.
 - **Boot flow order in `setup()`:** display init → SD init → load calibration/QC → sensor
@@ -181,13 +184,13 @@ rst:0x1 (POWERON),boot:0x18 (SPI_FAST_FLASH_BOOT)
 | 1. PINS | All `#define` pin assignments and device names (`AP_SSID`, `BLE_NAME`, `AP_PASSWORD`). |
 | 2. GLOBALS | Sensor, WebServer, BLE, display/LVGL, touch objects, buffers. |
 | 3. ASSAYS | `AssayDef ASSAYS[28]`, calibration/QC structs (`AssayCal`, `QCEntry`, `QCTarget`, lookup tables). Assay parameters live here: wavelength, type (`endpoint`/`kinetic`), reference range, factors, standard concentration. |
-| 4. SENSOR + MATH | `initSensor`, `readAllChannels`, `rawToAbsorbance`, `readAbsorbanceAt`, lookup interpolation, `calculateEndpoint`, `calculateKineticFactor`, `calculateKineticRatio`, `determineStatus`. |
+| 4. SENSOR + MATH | `initSensor`, `readAllChannels` (one-shot library read), `WAVELENGTH_RAW_INDEX` (assay wavelength → AS7343 raw register index), `rawToAbsorbance`, `wavelengthToChannel`, `readAbsorbanceAt`, lookup interpolation, `calculateEndpoint`, `calculateKineticFactor`, `calculateKineticRatio`, `determineStatus`. |
 | 5. KINETIC | `runKinetic` with special cases for `creatinine` (A30/A120) and `co2`; generic 2-point kinetic for other assays. |
 | 6. STORAGE | `initSD`, `logResult`, `saveReport`, `saveCalibration`/`loadCalibration`, `saveQC`/`loadQC` (JSON/CSV on SD). |
 | 7. WESTGARD | `evalWestgard` rules (1-2s, 1-3s, 2-2s, R-4s, 4-1s, 10x) using stored QC levels. |
 | 8. TOUCH / DISPLAY | GT911 helpers + `readTouch`; `lvgl_flush`; `initDisplay` (ST7701S + RGB panel + LVGL display/indev). |
 | 9. UI HELPERS | Theme palette (`COL_*`), `makeHeader`, `makeCard`, buttons/tiles, lists, textareas, keyboards, badge helper. |
-| 10. ACTIONS | `performBlank`, `performStandardCalibration`, `measureAssay`, `runQCCheck`. |
+| 10. ACTIONS | `performBlank`/`performStandardCalibration` (return bool; reject failed reads/standards), `measureAssay` (blocks `NO BLANK`/`NO STANDARD` for ratio kinetics), `runQCCheck`. |
 | 11. SCREEN REFRESH + BUILDERS | `refresh*` functions and `build*Screen` for home/assay/patient/panel/cal/QC/log/result/report. |
 | 12. HTTP + BLE | `/status`, `/calculate`, `/setBlank`, `/assays`; `processBLECommand` + BLE setup. |
 | 13. SETUP + LOOP | Boot sequence, LVGL tick, `server.handleClient()`, `lv_timer_handler()`. |
@@ -252,6 +255,23 @@ Full theme/helper/screen reference: `docs/UI.md`.
   built-in printf ignores float conversions and outputs the literal `f` (result screen
   showed only "f"). Never pass `%f` to `lv_label_set_text_fmt`; use `String(v, 2)` or a
   `snprintf` buffer into `lv_label_set_text` (ESP32 `snprintf` supports floats).
+- **AS7343 `readAllChannels()` order is SMUX register order, not wavelength order:**
+  index 0 FZ 450, 1 FY 555, 2 FXL 600, 3 NIR 855, 4/5 VIS Clear, 6 F2 425, 7 F3 475,
+  8 F4 515, 9 F6 640, 10/11 Clear, 12 F1 405, 13 F7 690, 14 F8 745, 15 F5 550, 16/17
+  Clear. Always map assay wavelengths via `WAVELENGTH_RAW_INDEX[12]` (and keep
+  `blankRaw[18]` in raw order). Indexing `raw[]` by `WAVELENGTHS[]` position made 515 nm
+  read the broadband Clear channel — a cause of creatinine reading 0.00. Full map:
+  `docs/HARDWARE.md`.
+- **Creatinine/CO2 showing 0.00:** ratio kinetics return 0 unless `blankSet` is true and
+  `cal[idx].calibrated && stdDeltaA > 0`. No SD card means calibration and blank are
+  lost at reset, so run Blank → Standard (same assay) → Sample in one session after
+  every power-up. Current firmware blocks with `NO BLANK` / `NO STANDARD` and shows `--`
+  instead of 0.00; serial logs `[BLANK] raw:`, `[ABS] wl= raw[i]= blank= A= [SAT]`,
+  `[CAL] boot ...`, `[KIN] ratio ...`. `[SAT]`/65535 means the channel saturated; all
+  zeros in `[BLANK] raw:` means the I²C read failed (`[SENSOR]` lines).
+- **COM4 busy on upload/capture:** `Could not open COM4 ... Access is denied` means
+  Arduino IDE's Serial Monitor (or another terminal) holds the port. Close the Serial
+  Monitor, then `arduino-cli compile --upload -p COM4 ...`.
 - **Heap pressure:** `LV_MEM_SIZE 128K` leaves ~123 KB compile-time heap. If Wi-Fi/BLE
   allocation fails, lower the LVGL pool or object count (see `docs/UI.md`).
 - **Build cache corruption:** clean `%LOCALAPPDATA%\arduino\sketches` cache and avoid

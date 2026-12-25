@@ -69,6 +69,26 @@ bool  blankSet = false;
 const uint16_t WAVELENGTHS[12] = {
   405, 425, 450, 475, 515, 550, 555, 600, 640, 690, 745, 855
 };
+// Adafruit_AS7343::readAllChannels() returns the 18 auto-SMUX data registers in
+// hardware cycle order, NOT in wavelength order (see the library's DESIGN.md):
+//   0 FZ 450, 1 FY 555, 2 FXL 600, 3 NIR 855, 4 VIS_TL_0, 5 VIS_BR_0,
+//   6 F2 425, 7 F3 475, 8 F4 515, 9 F6 640, 10 VIS_TL_1, 11 VIS_BR_1,
+//   12 F1 405, 13 F7 690, 14 F8 745, 15 F5 550, 16 VIS_TL_2, 17 VIS_BR_2.
+// Map each entry of WAVELENGTHS[] to its raw[18] data-register index.
+const uint8_t WAVELENGTH_RAW_INDEX[12] = {
+  12, // 405 -> F1
+  6,  // 425 -> F2
+  0,  // 450 -> FZ
+  7,  // 475 -> F3
+  8,  // 515 -> F4
+  15, // 550 -> F5
+  1,  // 555 -> FY
+  2,  // 600 -> FXL
+  9,  // 640 -> F6
+  13, // 690 -> F7
+  14, // 745 -> F8
+  3   // 855 -> NIR
+};
 
 BLEServer*         bleServer = nullptr;
 BLECharacteristic* bleTxChar = nullptr;
@@ -196,17 +216,22 @@ unsigned long analysisStartMs = 0;
 // ============================================================
 bool initSensor() {
   Wire.begin(SENSOR_SDA_PIN, SENSOR_SCL_PIN);
-  if (!as7343.begin()) return false;
+  if (!as7343.begin()) {
+    Serial0.println("[SENSOR] AS7343 begin failed");
+    return false;
+  }
   as7343.setGain(AS7343_GAIN_256X);
   as7343.setATIME(29);
   as7343.setASTEP(599);
+  Serial0.println("[SENSOR] AS7343 ready");
   return true;
 }
+// One-shot 18-channel read. The library starts the measurement, waits for AVALID
+// (up to 1000 ms) and stops it again; a failed read leaves out[] zeroed.
 void readAllChannels(uint16_t out[18]) {
-  as7343.startMeasurement();
-  unsigned long t0 = millis();
-  while (!as7343.dataReady() && millis() - t0 < 500) delay(1);
-  as7343.readAllChannels(out);
+  for (int i = 0; i < 18; i++) out[i] = 0;
+  if (!as7343.readAllChannels(out))
+    Serial0.println("[SENSOR] readAllChannels failed");
 }
 float rawToAbsorbance(uint16_t raw, uint8_t ch) {
   if (!blankSet) return 0.0f;
@@ -215,18 +240,22 @@ float rawToAbsorbance(uint16_t raw, uint8_t ch) {
   float a = -log10f(r / b);
   return (a < 0.0f) ? 0.0f : a;
 }
+// Returns the raw[18] index of the AS7343 channel nearest to wl.
 int wavelengthToChannel(uint16_t wl) {
   int best = 0; uint16_t diff = 65535;
   for (int i = 0; i < 12; i++) {
     uint16_t d = abs((int)WAVELENGTHS[i] - (int)wl);
     if (d < diff) { diff = d; best = i; }
   }
-  return best;
+  return WAVELENGTH_RAW_INDEX[best];
 }
 float readAbsorbanceAt(uint16_t wl) {
   uint16_t raw[18]; readAllChannels(raw);
   int ch = wavelengthToChannel(wl);
-  return rawToAbsorbance(raw[ch], ch);
+  float a = rawToAbsorbance(raw[ch], ch);
+  Serial0.printf("[ABS] wl=%u raw[%d]=%u blank=%.0f A=%.4f%s\n",
+                 wl, ch, raw[ch], blankRaw[ch], a, raw[ch] >= 65535 ? " SAT" : "");
+  return a;
 }
 float interpolateLookup(const float (*table)[2], int len, float x) {
   if (len <= 0) return 0;
@@ -267,8 +296,13 @@ float calculateKineticFactor(int idx, float deltaA, float intervalSec) {
 }
 float calculateKineticRatio(int idx, float deltaASample) {
   AssayCal& c = cal[idx];
-  if (!c.calibrated || c.stdDeltaA <= 0 || c.stdActivity <= 0) return 0;
-  return (deltaASample / c.stdDeltaA) * c.stdActivity;
+  float r = 0;
+  if (c.calibrated && c.stdDeltaA > 0 && c.stdActivity > 0)
+    r = (deltaASample / c.stdDeltaA) * c.stdActivity;
+  Serial0.printf("[KIN] ratio %s dA=%.4f stdDA=%.4f stdAct=%.1f cal=%d -> %.2f\n",
+                 ASSAYS[idx].key, deltaASample, c.stdDeltaA, c.stdActivity,
+                 c.calibrated ? 1 : 0, r);
+  return r;
 }
 String determineStatus(const char* range, float value) {
   String r = String(range); r.replace(" ", "");
@@ -1012,6 +1046,7 @@ void setResultBadge(lv_obj_t* lbl, const char* st) {
   lv_color_t c = COL_OK;
   if (strcmp(st, "HIGH") == 0) c = COL_ERR;
   else if (strcmp(st, "LOW") == 0) c = COL_AMBER;
+  else if (strncmp(st, "NO ", 3) == 0) c = COL_ERR;
   lv_label_set_text(lbl, st);
   lv_obj_set_style_bg_color(lbl, c, 0);
   lv_obj_set_style_bg_opa(lbl, LV_OPA_COVER, 0);
@@ -1021,31 +1056,73 @@ void setResultBadge(lv_obj_t* lbl, const char* st) {
 // ============================================================
 // 10. ACTIONS (unchanged logic, uses v9 helpers)
 // ============================================================
-void performBlank() {
+bool performBlank() {
   uint16_t raw[18]; readAllChannels(raw);
+  Serial0.print("[BLANK] raw:");
+  bool any = false;
+  for (int i = 0; i < 18; i++) {
+    Serial0.printf(" %u", raw[i]);
+    if (raw[i] > 0) any = true;
+  }
+  Serial0.println();
+  if (!any) {
+    Serial0.println("[BLANK] FAILED: all channels 0 (sensor read failed)");
+    return false;
+  }
   for (int i = 0; i < 18; i++) blankRaw[i] = (float)raw[i];
   blankSet = true;
   saveCalibration();
+  return true;
 }
-void performStandardCalibration() {
+bool performStandardCalibration() {
   const AssayDef& a = ASSAYS[currentAssay];
+  if (!blankSet) {
+    Serial0.printf("[CAL] %s standard FAILED: no blank - not saved\n", a.key);
+    return false;
+  }
   if (strcmp(a.type, "endpoint") == 0) {
     float absVal = readAbsorbanceAt(a.wavelength);
+    if (absVal <= 0.0f) {
+      Serial0.printf("[CAL] %s endpoint FAILED abs=%.4f - not saved\n", a.key, absVal);
+      return false;
+    }
     cal[currentAssay].stdAbs = absVal;
     cal[currentAssay].stdConc = a.stdConc;
     cal[currentAssay].calibrated = true;
     saveCalibration();
-  } else if (strcmp(a.type, "kinetic") == 0) {
+    Serial0.printf("[CAL] %s endpoint stdAbs=%.4f stdConc=%.2f calibrated=1\n",
+                   a.key, absVal, a.stdConc);
+    return true;
+  }
+  if (strcmp(a.type, "kinetic") == 0) {
     KineticResult kr = runKinetic(currentAssay);
+    if (kr.deltaA <= 0.0f) {
+      Serial0.printf("[CAL] %s kinetic FAILED dA=%.4f - not saved\n", a.key, kr.deltaA);
+      return false;
+    }
     cal[currentAssay].stdDeltaA = kr.deltaA;
     cal[currentAssay].stdActivity = a.stdActivity;
     cal[currentAssay].kineticFactor = a.kineticFactor;
     cal[currentAssay].calibrated = true;
     saveCalibration();
+    Serial0.printf("[CAL] %s kinetic stdDeltaA=%.4f stdActivity=%.1f calibrated=1 (sd=%d)\n",
+                   a.key, kr.deltaA, a.stdActivity, sdReady ? 1 : 0);
+    return true;
   }
+  return false;
+}
+bool assayNeedsRatioStandard(int idx) {
+  const AssayDef& a = ASSAYS[idx];
+  return strcmp(a.type, "kinetic") == 0 &&
+         (strcmp(a.key, "creatinine") == 0 || strcmp(a.key, "co2") == 0);
 }
 float measureAssay(int idx, String& statusOut) {
   const AssayDef& a = ASSAYS[idx];
+  if (!blankSet) { statusOut = "NO BLANK"; return 0; }
+  if (assayNeedsRatioStandard(idx) &&
+      (!cal[idx].calibrated || cal[idx].stdDeltaA <= 0)) {
+    statusOut = "NO STANDARD"; return 0;
+  }
   float result = 0;
   if (strcmp(a.type, "endpoint") == 0) {
     float absVal = readAbsorbanceAt(a.wavelength);
@@ -1059,6 +1136,13 @@ float measureAssay(int idx, String& statusOut) {
 void runQCCheck(int level) {
   String status;
   float v = measureAssay(currentAssay, status);
+  if (status.startsWith("NO ")) {
+    String msg = (status == "NO BLANK") ? "Blocked: tap Blank first"
+                                        : "Blocked: run Standard first";
+    lv_label_set_text(lbl_qc_info, msg.c_str());
+    lv_obj_set_style_text_color(lbl_qc_info, COL_ERR, 0);
+    return;
+  }
   QCEntry e;
   e.value = v;
   e.target = qcTarget[currentAssay][level].target;
@@ -1215,10 +1299,13 @@ void refreshReportList() {
   for (const auto& it : lastPanelRun.items) {
     const AssayDef& a = ASSAYS[it.assayIdx];
     char buf[128];
-    snprintf(buf, sizeof(buf), "%s: %.2f %s   [%s]",
-             a.name, it.value, a.unit, it.status.c_str());
+    if (it.status.startsWith("NO "))
+      snprintf(buf, sizeof(buf), "%s: --   [%s]", a.name, it.status.c_str());
+    else
+      snprintf(buf, sizeof(buf), "%s: %.2f %s   [%s]",
+               a.name, it.value, a.unit, it.status.c_str());
     lv_color_t c = COL_OK;
-    if (it.status == "HIGH") c = COL_ERR;
+    if (it.status == "HIGH" || it.status.startsWith("NO ")) c = COL_ERR;
     else if (it.status == "LOW") c = COL_AMBER;
     lv_obj_t* item = addListRow(report_list, buf, nullptr, nullptr);
     lv_obj_set_style_border_color(item, c, 0);
@@ -1287,21 +1374,38 @@ void buildHomeScreen() {
            [](lv_event_t*) { refreshLogList(); showScreen(scr_log); }, 322, 242);
 
   // Primary workflow actions (2 x 2)
-  makeBtnColored(scr_home, "Blank", [](lv_event_t*) { performBlank(); refreshHome(); },
-                 220, 62, LV_ALIGN_TOP_LEFT, 16, 318, COL_SURFACE2, COL_TEXT, &lv_font_montserrat_16, 14);
-  makeBtnColored(scr_home, "Standard", [](lv_event_t*) { performStandardCalibration(); refreshHome(); },
-                 220, 62, LV_ALIGN_TOP_LEFT, 244, 318, COL_SURFACE2, COL_PRIMARY, &lv_font_montserrat_16, 14);
+  makeBtnColored(scr_home, "Blank", [](lv_event_t*) {
+    bool ok = performBlank();
+    refreshHome();
+    if (!ok) lv_label_set_text(lbl_home_status, "Blank FAILED: no sensor signal");
+  }, 220, 62, LV_ALIGN_TOP_LEFT, 16, 318, COL_SURFACE2, COL_TEXT, &lv_font_montserrat_16, 14);
+  makeBtnColored(scr_home, "Standard", [](lv_event_t*) {
+    bool ok = performStandardCalibration();
+    refreshHome();
+    if (!ok) lv_label_set_text(lbl_home_status, "Standard FAILED: not saved");
+  }, 220, 62, LV_ALIGN_TOP_LEFT, 244, 318, COL_SURFACE2, COL_PRIMARY, &lv_font_montserrat_16, 14);
   makeBtnColored(scr_home, "Sample", [](lv_event_t*) {
     String st; float v = measureAssay(currentAssay, st);
+    bool blocked = st.startsWith("NO ");
     lv_label_set_text_fmt(lbl_result_assay, "%s", ASSAYS[currentAssay].name);
-    // LVGL's built-in printf has float support disabled (LV_USE_FLOAT 0), so "%f"
-    // prints a literal "f"; format the value with String() instead.
-    lv_label_set_text(lbl_result_value, String(v, 2).c_str());
-    lv_label_set_text_fmt(lbl_result_unit, "%s", ASSAYS[currentAssay].unit);
-    lv_label_set_text_fmt(lbl_result_range, "Reference: %s %s",
-                          ASSAYS[currentAssay].range, ASSAYS[currentAssay].unit);
+    if (blocked) {
+      // Don't show a misleading 0.00 when the prerequisites are missing.
+      lv_label_set_text(lbl_result_value, "--");
+      lv_label_set_text(lbl_result_unit, "");
+      lv_label_set_text(lbl_result_range,
+        st == "NO BLANK" ? "Tap Blank first with water in the cuvette"
+                         : "Tap Standard first with the assay standard");
+    } else {
+      // LVGL's built-in printf has float support disabled (LV_USE_FLOAT 0), so "%f"
+      // prints a literal "f"; format the value with String() instead.
+      lv_label_set_text(lbl_result_value, String(v, 2).c_str());
+      lv_label_set_text_fmt(lbl_result_unit, "%s", ASSAYS[currentAssay].unit);
+      lv_label_set_text_fmt(lbl_result_range, "Reference: %s %s",
+                            ASSAYS[currentAssay].range, ASSAYS[currentAssay].unit);
+    }
     setResultBadge(lbl_result_status, st.c_str());
-    logResult(patientId, ASSAYS[currentAssay].key, v, ASSAYS[currentAssay].unit, st.c_str());
+    if (!blocked)
+      logResult(patientId, ASSAYS[currentAssay].key, v, ASSAYS[currentAssay].unit, st.c_str());
     showScreen(scr_result);
   }, 220, 62, LV_ALIGN_TOP_LEFT, 16, 388, COL_PRIMARY, COL_ON_PRIMARY, &lv_font_montserrat_16, 14);
   makeBtnColored(scr_home, "Run Panel", [](lv_event_t*) {
@@ -1414,12 +1518,16 @@ void buildCalScreen() {
   lv_obj_align(lbl_cal_info, LV_ALIGN_TOP_MID, 0, 28);
 
   makeBtnColored(scr_cal, "Blank", [](lv_event_t*) {
-    performBlank();
-    lv_label_set_text(lbl_cal_info, "Blank captured\nAbsorbance baseline updated");
+    bool ok = performBlank();
+    lv_obj_set_style_text_color(lbl_cal_info, ok ? COL_OK : COL_ERR, 0);
+    lv_label_set_text(lbl_cal_info, ok ? "Blank captured\nAbsorbance baseline updated"
+                                       : "Blank FAILED\nNo sensor signal - not saved");
   }, 218, 84, LV_ALIGN_TOP_LEFT, 16, 232, COL_SURFACE2, COL_ACCENT, &lv_font_montserrat_18, 16);
   makeBtnColored(scr_cal, "Standard", [](lv_event_t*) {
-    performStandardCalibration();
-    lv_label_set_text(lbl_cal_info, "Standard calibrated\nFactor saved for active assay");
+    bool ok = performStandardCalibration();
+    lv_obj_set_style_text_color(lbl_cal_info, ok ? COL_OK : COL_ERR, 0);
+    lv_label_set_text(lbl_cal_info, ok ? "Standard calibrated\nFactor saved for active assay"
+                                       : "Standard FAILED\nNo valid reading - not saved");
   }, 218, 84, LV_ALIGN_TOP_LEFT, 246, 232, COL_PRIMARY, COL_ON_PRIMARY, &lv_font_montserrat_18, 16);
 
   lv_obj_t* hint = lv_label_create(scr_cal);
@@ -1609,8 +1717,8 @@ void handleCalculate() {
   server.send(200, "application/json", out);
 }
 void handleSetBlank() {
-  performBlank();
-  server.send(200, "application/json", "{\"success\":true}");
+  bool ok = performBlank();
+  server.send(200, "application/json", ok ? "{\"success\":true}" : "{\"success\":false}");
 }
 void handleAssays() {
   StaticJsonDocument<2048> doc;
@@ -1643,8 +1751,9 @@ String processBLECommand(const String& cmdIn) {
            ",\"wavelength\":" + String(wl) + "}";
   }
   if (c.startsWith("GET /setBlank")) {
-    performBlank();
-    return "{\"success\":true,\"blank\":true}";
+    bool ok = performBlank();
+    return String("{\"success\":") + (ok ? "true" : "false") +
+           ",\"blank\":" + (blankSet ? "true" : "false") + "}";
   }
   if (c.startsWith("GET /assays")) {
     String out = "{\"assays\":[";
@@ -1748,9 +1857,19 @@ void setup() {
   sdReady = initSD();
   Serial0.printf("[BOOT] sdReady=%d\n", sdReady);
   loadCalibration();
+  Serial0.printf("[BOOT] blankSet=%d blankRaw[8]=%.0f sdReady=%d\n",
+                 blankSet ? 1 : 0, blankRaw[8], sdReady ? 1 : 0);
+  for (int i = 0; i < ASSAY_COUNT; i++) {
+    if (strcmp(ASSAYS[i].key, "creatinine") == 0 || strcmp(ASSAYS[i].key, "co2") == 0)
+      Serial0.printf("[CAL] boot %s calibrated=%d stdDA=%.4f stdAct=%.1f\n",
+                     ASSAYS[i].key, cal[i].calibrated ? 1 : 0,
+                     cal[i].stdDeltaA, cal[i].stdActivity);
+  }
   loadQC();
-  initSensor();
-  Serial0.println("[BOOT] sensor init done");
+  if (!initSensor())
+    Serial0.println("[BOOT] sensor init FAILED");
+  else
+    Serial0.println("[BOOT] sensor init done");
   buildHomeScreen();
   buildAssayScreen();
   buildPatientScreen();
