@@ -84,6 +84,7 @@ is `showScreen(scr_*)` → `lv_screen_load()`.
 | `scr_log` | `buildLogScreen()` | "System Log" / "Latest 20 result entries" | `log_list` 452×324 centered; Back. Shows SD missing message if `!sdReady`. |
 | `scr_result` | `buildResultScreen()` | "Result" / "Sample measurement" | Card 440×240 at `y=94`: `lbl_result_assay` (20 px accent), `lbl_result_value` (32 px), `lbl_result_unit` (16 px muted), `lbl_result_range` (12 px muted), `lbl_result_status` badge bottom; "Done" button 452×52 bottom. |
 | `scr_report` | `buildReportScreen()` | "Panel Report" / "Latest panel run" | `report_list` 452×324 centered; status-colored rows; Back (`refreshHome`). |
+| `scr_analysis` | `buildAnalysisScreen()` | "Analysis" / "Kinetic run in progress" | `lbl_analysis_countdown` (top-center, "Elapsed: N s") + `analysis_chart` scatter (452×180; X axis 0–120 s, Y axis 0–1000 in absorbance×100 units). Points are appended at each kinetic reading (creatinine: 30 s, 120 s; CO₂: 0/60/120 s; other kinetics: 0 s and interval s). Shown during `runKinetic` via `analysisShow()`; previous screen restored via `analysisRestore()`. |
 
 ### Refresh functions
 
@@ -128,8 +129,6 @@ is `showScreen(scr_*)` → `lv_screen_load()`.
 
 ## Backlog ideas for the UI agent
 
-- Non-blocking kinetic progress screen (currently `runKinetic` blocks with `delay()`
-  for 30–120 s while the result screen is only shown afterwards).
 - Levey-Jennings chart for QC history.
 - Persistent status chips (SD/touch/calibration) and clearer disabled states.
 - Confirm dialogs for destructive actions (remove from panel, overwrite calibration).

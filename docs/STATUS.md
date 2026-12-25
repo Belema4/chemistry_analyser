@@ -1,6 +1,6 @@
 # Status — Belema Chemistry Analyzer firmware
 
-_Last updated: 2026-12-24 (commit `1cad5e7`, main)_
+_Last updated: 2026-12-25 (commit pending, main)_
 
 Legend: **[VERIFIED]** = backed by compiler output, uploaded build, or captured serial
 log. **[NOT FLASHED]** = compiled but not yet exercised on the device.
@@ -10,7 +10,8 @@ log. **[NOT FLASHED]** = compiled but not yet exercised on the device.
 
 | Area | State | Evidence |
 | --- | --- | --- |
-| Current source compiles | **[VERIFIED]** | `arduino-cli compile` (FQBN in `AGENTS.md`): flash `1,722,667` bytes (51% of `3,342,336`); globals `204,504` bytes (62% of `327,680`), `123,176` bytes left for runtime heap/local variables. |
+| Current source compiles | **[VERIFIED]** | `arduino-cli compile` (FQBN in `AGENTS.md`): flash `1,724,459` bytes (51% of `3,342,336`); globals `204,528` bytes (62% of `327,680`), `123,152` bytes left for runtime heap/local variables. |
+| Live kinetic analysis graph (`scr_analysis`) | **[VERIFIED]** | `arduino-cli compile` (FQBN in `AGENTS.md`): kinetic waits run through `waitForMs()` (LVGL-pumping loop, no blocking `delay()`); the `scr_analysis` overlay shows a header ("Analysis" / "Kinetic run in progress"), an elapsed-seconds countdown label and a scatter chart (X 0–120 s, Y 0–1000 in absorbance×100 units); points appended at each kinetic reading (creatinine 30/120 s, CO₂ 0/60/120 s, other kinetics 0 s/interval s). Not flashed on device. |
 | Display + touch bring-up | **[VERIFIED]** | Pre-redesign build (`chem_build10`) uploaded to COM4, booted past `[DISP] gfx ready` and `[TOUCH] GT911 ready at 0x5D`; touch presses printed `[TOUCH] PRESS x=.. y=..`. |
 | Device branding | **[VERIFIED]** | AP SSID / BLE name / boot banner now read `Belema Chemistry Analyzer`. |
 | SD pin remap | **[VERIFIED (no card)]** | `[SD] SPI.begin sck=48 miso=41 mosi=47 cs=42`, `[SD] SD.begin=0` — no card/failure at last boot; GPIO26 removed. Needs a real FAT32 card to confirm `SD.begin=1`. |
@@ -40,9 +41,13 @@ log. **[NOT FLASHED]** = compiled but not yet exercised on the device.
    LVGL allocator all come from it. If allocation fails or the board resets when opening
    screens, reduce `LV_MEM_SIZE` to 96 KB or trim resident screens/objects. Measure with
    `lv_mem_monitor()`.
-3. **Kinetic assays block the UI** for 30–120 s (`delay()` inside `runKinetic`):
-   creatinine 30 s + 90 s, CO₂ 60 s + 60 s, other kinetics 60 s. Touch/animations stall
-   until done; not a crash.
+3. **Kinetic assay waits no longer block the UI**: creatinine 30 s + 90 s, CO₂ 60 s + 60 s,
+   other kinetics 60 s. `runKinetic` shows the `scr_analysis` overlay (header "Analysis" /
+   "Kinetic run in progress", elapsed-seconds countdown label, scatter chart) while waiting;
+   `waitForMs()` pumps `lv_timer_handler()` between 50 ms delays so LVGL/touch keep running.
+   Sensor reads between waits still block briefly (up to ~500 ms for AS7343 data), and the
+   main `loop()` (HTTP client handling) is not serviced during a kinetic wait because
+   `runKinetic` is still executing inside the triggering handler/callback.
 4. **SD card not yet detected** in boot trace (`SD.begin=0`). Check card is FAT32, seated,
    and wiring on 42/47/41/48. Without SD, calibration/QC/logs/reports do not persist.
 5. **Mode-specific deadlocks to avoid**: native USB CDC (`USBMode=hwcdc`/`CDCOnBoot=cdc`)
@@ -64,13 +69,13 @@ log. **[NOT FLASHED]** = compiled but not yet exercised on the device.
    `/qc.json`, `/measurements.csv`, `/reports.csv` across reboot.
 5. Recalibrate creatinine with 177 µmol/L standard; measure and compare.
 6. Monitor heap (`lv_mem_monitor()`, `ESP.getFreeHeap()`) with Wi-Fi + BLE connected.
-7. Backlog: non-blocking progress UI for kinetic runs; Levey-Jennings chart; status
-   indicator for SD/touch/calibration on screen.
+7. Backlog: Levey-Jennings chart; status indicator for SD/touch/calibration on screen.
 
 ## Verification log
 
 | Date | Action | Result |
 | --- | --- | --- |
+| 2026-12-25 | `arduino-cli compile` with live kinetic analysis graph (scr_analysis overlay: countdown + scatter chart, LVGL-pumping `waitForMs()` waits) | Pass: flash 1,724,459 B (51%), globals 204,528 B (62%), RAM 123,152 B left. |
 | 2026-12-24 | `arduino-cli compile` FQBN (see `AGENTS.md`), `chemistry_test/` at `2cd1708` | Pass: flash 1,722,667 B (51%), globals 204,504 B (62%). |
 | earlier | Upload `chem_build10` (pre-redesign), monitor COM4 | Booted to `[BOOT] BLE up - READY`; `SD.begin=0`; GT911 at 0x5D; touch presses logged. |
 | earlier | Touch + SD pin fixes flashed | Touch working; SD pins 42/47/41/48 initialized after display; no watchdog loop. |
@@ -82,6 +87,6 @@ log. **[NOT FLASHED]** = compiled but not yet exercised on the device.
 | 2026-12-24 | Sweep 4 SD/persistence script prepared | **[NOT RUN]** six ordered write triggers with expected file contents, reboot-persistence table (incl. RAM-only panel/report history), no-card behaviour, and probes (silent no-card saves, corrupt-JSON recovery, >2 KB log seek, comma-in-patient-ID CSV break) written into `docs/SWEEP.md` §Sweep 4 and tracked as `DEVICE-TODO.md` D-S4. No SD persistence claimed verified; earlier `SD.begin=0` state stands. |
 | 2026-12-24 | Sweep 5 workflow smoke script prepared | **[NOT RUN]** sessionised bench script (A: Urea endpoint incl. pre-standard probe, AST 60 s kinetic, Creatinine 30 s/120 s ratio vs 177; B: CO2 reversed-sign ratio, endpoint-only Panel, Sodium QC no-target/Westgard-rule probes; C+: 28-assay matrix with per-assay code-path notes) written into `docs/SWEEP.md` §Sweep 5, tracked as `DEVICE-TODO.md` D-S5. Code-predicted behaviours flagged for confirmation (pre-calibration endpoint defaults, code 3-1s vs documented 4-1s, no-target QC = OK). No assay result claimed verified. |
 | 2026-12-24 | Sweep 6 sensor bench script prepared | **[NOT RUN]** code/library analysis predicts the firmware `WAVELENGTHS[12]` table (sorted assumption) mismatches the AS7343 18CH auto-SMUX readout order (FZ/FY/FXL/NIR/Clear×2/F2/F3/F4/F6/…), i.e. every assay may read a different physical photodiode than named (true 405/550/690/745 at unreachable indices 12–15). Bench script (12-setting channel map per coloured standard, dilution linearity, 10× repeatability, 15-min drift) written into `docs/SWEEP.md` §Sweep 6, tracked as `DEVICE-TODO.md` D-S6; defects `R-01…R-07`, fix deferred to Epic A. No channel mapping claimed verified either way pending bench evidence. |
-| 2026-12-24 | Sweep 7 heap/stability script prepared | **[NOT RUN]** verified by grep that the sketch has zero heap/watchdog instrumentation today. `docs/SWEEP.md` §Sweep 7 now specs the S7-0 logging patch verbatim (LVGL mem monitor on, RTC-NOINIT boot counter surviving watchdog resets, 10 s `[HEAP]` Serial0 line reusing loop()'s tick variable — own commit when the bench session starts) plus baseline-state captures, 15-min UI-cycling soak, assay-run soak watching the 30–120 s kinetic `delay()` blocks for resets, API load, and 60-min idle endurance; tracked as `DEVICE-TODO.md` D-S7, defects `H-01…H-05`. No stability claim made. |
+| 2026-12-24 | Sweep 7 heap/stability script prepared | **[NOT RUN]** verified by grep that the sketch has zero heap/watchdog instrumentation today. `docs/SWEEP.md` §Sweep 7 now specs the S7-0 logging patch verbatim (LVGL mem monitor on, RTC-NOINIT boot counter surviving watchdog resets, 10 s `[HEAP]` Serial0 line reusing loop()'s tick variable — own commit when the bench session starts) plus baseline-state captures, 15-min UI-cycling soak, assay-run soak watching the 30–120 s kinetic waits for resets, API load, and 60-min idle endurance; tracked as `DEVICE-TODO.md` D-S7, defects `H-01…H-05`. No stability claim made. |
 | 2026-12-24 | Sweep 8 API compatibility script prepared | **[NOT RUN]** code-verified contract: four HTTP handlers all-200 with no auth and no error signalling (pre-blank `/calculate` = 200 + `0.000000`; Python consumers must check `blank_set`); BLE set is larger with reduced shapes (no `blank_set`, `{key,name}`-only assays in one notify → MTU truncation risk) plus `PATIENT` (unbounded vs the 256 B `/status` doc), `ASSAY`, `MEASURE`, `RUN_PANEL`, `QC_L1…3`. Full HTTP+BLE capture script with edge/negative probes written into `docs/SWEEP.md` §Sweep 8, tracked as `DEVICE-TODO.md` D-S8; payload risks `A-01…A-05` to be hunted on device. No API compliance claimed; AP password still hardcoded `analyzer123` (Epic B). |
 | 2026-12-24 | Sweep 9 calibration/QC integrity script prepared | **[NOT RUN]** code audit vs HANDOFF §6c: auto-store + repeat-replace implemented; failed-standard guard absent — unconditional save overwrites prior calibration (F1 no-blank demo: `stdAbs=0.0` + `calibrated:true` stored, silently masked by table-default fallback in `calculateEndpoint`); no date fields in calibration/QC schemas and no RTC, so expiry is unenforceable; no wavelength editing/approval anywhere (nominal assay distances ≤10 nm, but 35–380 nm/Clear if Sweep 6 confirms `R-01`); AST/ALT colorimetric run on built-in tables pending owner provenance verdict; Wi-Fi password changeable+stored unimplemented. Reversible demo script (backup S9-0 → restore/verify S9-9) written into `docs/SWEEP.md` §Sweep 9, tracked as `DEVICE-TODO.md` D-S9; defects `K-01…K-07` queued for Epic B. No integrity rule claimed verified. (Also fixed the stale Sweep 4 tracker row to ◐.) |

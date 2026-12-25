@@ -28,7 +28,7 @@ blocks and pass criteria are in `SWEEP.md`.
 | S7-0 | Heap-logging build patch (`LV_USE_MEM_MONITOR=1`, RTC boot counter, 10 s `[HEAP]` Serial0 line) then upload | New compile sizes; `[BOOT] count=`/first `[HEAP]` lines |
 | S7-1 | Baseline heap states | Baseline drain rate recorded |
 | S7-2 | UI-cycling soak (~15 min) | No reset/loss |
-| S7-3 | Assay-run soak (AST/creatinine kinetics) | No watchdog reset during 30–120 s blocks |
+| S7-3 | Assay-run soak (AST/creatinine kinetics) | No watchdog reset during the 30–120 s kinetic waits |
 | S7-4 | API/storage load (100× `/calculate` etc.) | No reset; heap drain recorded |
 | S7-5 | Idle endurance (60 min) | Stable |
 | S8-1 | HTTP `GET /status` (+32-char patient-ID edge) | JSON per code contract |

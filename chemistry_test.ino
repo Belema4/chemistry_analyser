@@ -184,6 +184,12 @@ lv_obj_t *lbl_cal_info, *lbl_qc_info;
 lv_obj_t *assay_list, *panel_list, *qc_list, *log_list, *report_list;
 lv_obj_t *ta_patient, *ta_qc_target, *ta_qc_sd;
 lv_obj_t *kb_patient, *kb_qc, *lbl_panel_info;
+lv_obj_t *scr_analysis = nullptr;
+lv_obj_t *lbl_analysis_countdown = nullptr;
+lv_obj_t *analysis_chart = nullptr;
+lv_chart_series_t *analysis_series = nullptr;
+lv_obj_t *analysisPrevScr = nullptr;
+unsigned long analysisStartMs = 0;
 
 // ============================================================
 // 4. SENSOR + MATH (unchanged)
@@ -282,35 +288,85 @@ String determineStatus(const char* range, float value) {
 // ============================================================
 // 5. KINETIC (unchanged)
 // ============================================================
+// ============================================================
+// 5b. LIVE ANALYSIS GRAPH (helpers used by runKinetic)
+// ============================================================
+void analysisUpdateCountdown() {
+  char buf[32];
+  snprintf(buf, sizeof(buf), "Elapsed: %lu s", (millis() - analysisStartMs) / 1000);
+  lv_label_set_text(lbl_analysis_countdown, buf);
+}
+
+void waitForMs(unsigned long ms) {
+  unsigned long t0 = millis();
+  while (millis() - t0 < ms) {
+    lv_timer_handler();
+    analysisUpdateCountdown();
+    delay(50);
+  }
+  analysisUpdateCountdown();
+}
+
+void addAnalysisPoint(float sec, float value) {
+  int32_t x = (int32_t)sec;
+  int32_t y = (int32_t)(value * 100.0f);
+  lv_chart_set_next_value2(analysis_chart, analysis_series, x, y);
+  lv_chart_refresh(analysis_chart);
+}
+
+void analysisShow() {
+  analysisPrevScr = lv_screen_active();
+  analysisStartMs = millis();
+  showScreen(scr_analysis);
+}
+
+void analysisRestore() {
+  showScreen(analysisPrevScr);
+}
+
 KineticResult runKinetic(int idx) {
   KineticResult kr = {0, 0};
   const AssayDef& a = ASSAYS[idx];
   int interval = a.kineticIntervalS > 0 ? a.kineticIntervalS : 60;
 
+  // Show the live-analysis overlay (countdown + chart) while the run is in progress.
+  analysisShow();
+  analysisUpdateCountdown();
+
   if (strcmp(a.key, "creatinine") == 0) {
-    delay(30000);
+    waitForMs(30000);
     float a30 = readAbsorbanceAt(a.wavelength);
-    delay(90000);
+    addAnalysisPoint((millis() - analysisStartMs) / 1000.0f, a30);
+    waitForMs(90000);
     float a120 = readAbsorbanceAt(a.wavelength);
+    addAnalysisPoint((millis() - analysisStartMs) / 1000.0f, a120);
     kr.deltaA = a120 - a30;
     kr.activity = calculateKineticRatio(idx, kr.deltaA);
+    analysisRestore();
     return kr;
   }
   if (strcmp(a.key, "co2") == 0) {
     float a0 = readAbsorbanceAt(a.wavelength);
-    delay(60000);
-    readAbsorbanceAt(a.wavelength);
-    delay(60000);
+    addAnalysisPoint(0.0f, a0);
+    waitForMs(60000);
+    float a1 = readAbsorbanceAt(a.wavelength);
+    addAnalysisPoint((millis() - analysisStartMs) / 1000.0f, a1);
+    waitForMs(60000);
     float a2 = readAbsorbanceAt(a.wavelength);
+    addAnalysisPoint((millis() - analysisStartMs) / 1000.0f, a2);
     kr.deltaA = a0 - a2;
     kr.activity = calculateKineticRatio(idx, kr.deltaA);
+    analysisRestore();
     return kr;
   }
   float a1 = readAbsorbanceAt(a.wavelength);
-  delay(interval * 1000);
+  addAnalysisPoint(0.0f, a1);
+  waitForMs(interval * 1000);
   float a2 = readAbsorbanceAt(a.wavelength);
+  addAnalysisPoint((millis() - analysisStartMs) / 1000.0f, a2);
   kr.deltaA = a2 - a1;
   kr.activity = calculateKineticFactor(idx, kr.deltaA, interval);
+  analysisRestore();
   return kr;
 }
 
@@ -1497,6 +1553,25 @@ void buildReportScreen() {
   addBackButton(scr_report, [](lv_event_t*) { refreshHome(); showScreen(scr_home); });
 }
 
+void buildAnalysisScreen() {
+  scr_analysis = lv_obj_create(NULL);
+  styleScreen(scr_analysis);
+  makeHeader(scr_analysis, "Analysis", "Kinetic run in progress");
+  lbl_analysis_countdown = lv_label_create(scr_analysis);
+  lv_label_set_text(lbl_analysis_countdown, "Elapsed: 0 s");
+  lv_obj_set_style_text_font(lbl_analysis_countdown, &lv_font_montserrat_16, 0);
+  lv_obj_set_style_text_color(lbl_analysis_countdown, COL_MUTED, 0);
+  lv_obj_align(lbl_analysis_countdown, LV_ALIGN_TOP_MID, 0, 70);
+  analysis_chart = lv_chart_create(scr_analysis);
+  lv_obj_set_size(analysis_chart, 452, 180);
+  lv_obj_align(analysis_chart, LV_ALIGN_TOP_LEFT, 14, 90);
+  lv_chart_set_type(analysis_chart, LV_CHART_TYPE_SCATTER);
+  lv_chart_set_axis_range(analysis_chart, LV_CHART_AXIS_PRIMARY_X, 0, 120);
+  lv_chart_set_axis_range(analysis_chart, LV_CHART_AXIS_PRIMARY_Y, 0, 1000);
+  lv_chart_set_point_count(analysis_chart, 16);
+  analysis_series = lv_chart_add_series(analysis_chart, lv_color_hex(0xFFFFFF), LV_CHART_AXIS_PRIMARY_Y);
+}
+
 // ============================================================
 // 12. HTTP + BLE (unchanged)
 // ============================================================
@@ -1676,6 +1751,7 @@ void setup() {
   buildLogScreen();
   buildResultScreen();
   buildReportScreen();
+  buildAnalysisScreen();
   refreshHome();
   showScreen(scr_home);
   Serial0.println("[BOOT] UI built");

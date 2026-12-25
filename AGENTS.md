@@ -238,9 +238,13 @@ Full theme/helper/screen reference: `docs/UI.md`.
 - **Touch dead / GT911 not found:** ensure USBMode/CDC default (GPIO19 free), SDA=19,
   SCL=45, 100 kHz, `Wire1`; scan 0x5D then 0x14.
 - **`SD.begin=0`:** no card, non-FAT32 card, or bad contact. Pins must stay 42/47/41/48.
-- **Kinetic runs block the UI** for 30–120 s (creatinine: 30 s + 90 s; CO₂: 60 s + 60 s) because
-  `delay()` is used inside `runKinetic`. Don't treat the UI as frozen/crashed; a
-  non-blocking progress UI is a backlog item.
+- **Kinetic runs no longer block the UI**: creatinine 30 s + 90 s; CO₂ 60 s + 60 s; other
+  kinetics 60 s. `runKinetic` shows the `scr_analysis` overlay (header "Analysis",
+  elapsed-seconds countdown, scatter chart) while waiting; `waitForMs()` pumps
+  `lv_timer_handler()` between 50 ms delays. Sensor reads between waits still block
+  briefly (~500 ms for AS7343 data), and the main `loop()` (HTTP client handling) is
+  not serviced during a kinetic wait (the call is still inside the triggering
+  handler/callback). Don't treat the UI as frozen/crashed.
 - **Heap pressure:** `LV_MEM_SIZE 128K` leaves ~123 KB compile-time heap. If Wi-Fi/BLE
   allocation fails, lower the LVGL pool or object count (see `docs/UI.md`).
 - **Build cache corruption:** clean `%LOCALAPPDATA%\arduino\sketches` cache and avoid
@@ -258,4 +262,4 @@ See the checklist in `docs/STATUS.md`. Immediate priorities:
    Result → Log, Panel → Report, QC Set/Run) and fix layout/touch issues.
 3. Get SD detection working (`[SD] SD.begin=1`) and confirm calibration/QC/log persistence.
 4. Recalibrate creatinine with a 177 µmol/L standard and verify the ratio end-to-end.
-5. Future polish: non-blocking assay progress UI, heap monitoring, extra screen status cues.
+5. Future polish: heap monitoring, extra screen status cues.

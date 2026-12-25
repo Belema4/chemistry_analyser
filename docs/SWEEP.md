@@ -203,7 +203,8 @@ Preconditions: Sweep 1 boot clean (Home visible); Serial0 monitor (COM4,
 115200) open to capture `[TOUCH] PRESS` logs — note the sketch logs **one
 line per press transition**, so hold-and-drag produces a single log line.
 Select **Sodium** (endpoint, instant) as the active assay before any Sample
-tap in S3; a kinetic assay would block in `runKinetic` by design (Sweep 5).
+tap in S3; a kinetic assay would run 30–120 s in `runKinetic` by design
+(Sweep 5).
 
 | ID | Task | Who | Pass evidence |
 | --- | --- | --- | --- |
@@ -384,9 +385,11 @@ until HANDOFF Phase 6 (method comparison). Use the same cuvette type and
 orientation for blank/standard/sample; during a kinetic run the cuvette
 must stay exactly in place between the timed reads. Record in every
 session header: date, firmware file/commit, SD card ID, reagent +
-standard lots/expiry, cuvette type. Kinetic runs freeze the UI for their
-full duration (`delay()` in `runKinetic`) — expected, not a crash; time
-each run with a phone stopwatch and report actual vs expected seconds.
+standard lots/expiry, cuvette type. Kinetic runs show the live analysis
+overlay (header "Analysis", elapsed-seconds countdown, scatter chart)
+while waiting; the LVGL/touch keep being serviced via the `waitForMs()`
+pump loop — time each run with a phone stopwatch and report actual vs
+expected seconds.
 If no blank was captured, absorbance reads 0.0 — an all-zero session means
 “redo Blank”, not “sensor dead”.
 
@@ -414,8 +417,8 @@ recovery = result ÷ 7.14 × 100%). After each Sample: Done → Home, open Log
 and confirm the row. Record every displayed value/unit/`Reference:` line.
 
 **S5-2 AST (generic kinetic, factor method).** Select AST. Standard tap:
-reads, freezes **60 s**, reads again. Then Sample with the same AST standard
-another 60 s. *Expected (from code):* `calibration.json` ast =
+reads, waits **60 s** (analysis overlay shown), reads again. Then Sample
+with the same AST standard another 60 s. *Expected (from code):* `calibration.json` ast =
 `kineticFactor:1746, stdDeltaA:<measured>, stdActivity:40, calibrated:true`;
 activity = ΔA×1746 (per-minute normalised). Agent: recovery vs 40 U/L.
 Optional third run: water as sample (expect ≈0 after 60 s) if time allows.
@@ -423,7 +426,8 @@ Optional third run: water as sample (expect ≈0 after 60 s) if time allows.
 **S5-3 Creatinine (ratio method, special timing).** Select Creatinine.
 **Probe:** Sample before Standard → *expected*: `0.00` (ratio guard:
 no stored `stdDeltaA` yet). Standard run with 177 µmol/L standard fitted:
-UI freezes, reads at **30 s** and **120 s** (2 min total — do not touch the
+UI shows the analysis overlay while waiting, reads at **30 s** and **120 s**
+(2 min total — do not touch the
 cuvette). Confirm `calibration.json`: `stdActivity:177`,
 `stdDeltaA:<recorded, signed — verbatim>`, `calibrated:true`. Sample run
 with the same standard (another 120 s): *expected* a result near 177 if ΔA
@@ -440,8 +444,8 @@ available, mark the row `DEF — no standard`, never substitute co2_end.
 Sodium, Urea, Calcium; remove Urea (pill/Home count = 2). Home → Run Panel
 (instant for endpoints) → Report rows `Name: value unit [STATUS]` with
 coloured borders; `reports.csv` gains 2 rows with one shared ms timestamp.
-Kinetics in a panel would block for the sum of their intervals — excluded
-from this smoke by design.
+Kinetics in a panel would each run for their intervals (each with its own
+analysis overlay) — excluded from this smoke by design.
 
 **S5-6 QC / Westgard (Sodium, endpoint).** (a) *No-target probe:* QC →
 Run L1 before any Set → *expected (from code)*: green pill
@@ -644,8 +648,12 @@ all** — no `ESP.getFreeHeap()`, `lv_mem_monitor()`, or watchdog/reset
 reporting anywhere. Known memory facts: globals 204,504 B (62% of internal
 RAM, Sweep 1 build figures), LVGL pool `LV_MEM_SIZE` 128 KB in internal
 RAM, JSON documents up to 4096 B, `qcData`/`lastPanelRun` vectors growing
-in RAM, and `runKinetic()` blocking `loop()` with `delay()` for 30–120 s
-(LVGL tick, HTTP and BLE all stall during a kinetic — expect `[HEAP]` log
+in RAM, and kinetic waits (creatinine 30 s + 90 s; CO₂ 60 s + 60 s; other
+kinetics 60 s) running through `waitForMs()` (LVGL-pumping loop:
+`lv_timer_handler()` between 50 ms delays, `delay()` removed), so the LVGL
+tick keeps running during a kinetic — HTTP and BLE still stall (main
+`loop()` not serviced while `runKinetic` executes inside the triggering
+handler/callback). Expect `[HEAP]` log
 gaps then; a gap ending in a fresh `[BOOT]` instead of resumed lines
 means a watchdog/driver reset).
 
@@ -719,10 +727,11 @@ drain (B/min), `maxalloc` fragmentation trend, LVGL pool trend, resets.
 ### S7-3 Assay-run soak
 
 - Sodium Sample ×10 (water/standard per Sweep 5 stock).
-- AST kinetic ×3 — expect a ~60 s `[HEAP]` gap each (loop blocked in
-  `delay()`); lines must resume after with **no** new `[BOOT] count=`.
+- AST kinetic ×3 — expect a ~60 s `[HEAP]` gap each (loop not serviced during
+  the wait; LVGL pump keeps LVGL/touch live); lines must resume after with
+  **no** new `[BOOT] count=`.
   A reset here → `H-03` and raises Epic C priority.
-- Creatinine kinetic ×1 — the longest block (~120 s); same watch.
+- Creatinine kinetic ×1 — the longest wait (~120 s); same watch.
 - QC Run ×5 (L1 with water — `qcData` vectors grow by design; expect
   small stepwise use, no cliff).
 - Panel run ×3.
@@ -732,8 +741,9 @@ or reboot, naming the step you were on.
 
 ### S7-4 API/storage load
 
-Phone/PC on the AP; **never during a kinetic** (`loop()` is blocked then,
-timeouts are expected behaviour today — Epic C). Record `[HEAP]` before
+Phone/PC on the AP; **never during a kinetic** (the main `loop()` is not
+serviced while a kinetic wait is in progress; LVGL/touch keep running via
+the `waitForMs()` pump). Record `[HEAP]` before
 and after each series; expect all-200s and flat heap:
 
 ```powershell
@@ -880,8 +890,10 @@ contract → `A-04`.
 - `GET /unknown` → expect 404 plain text (no `onNotFound` handler).
 - `POST /status` → expect 404 (handlers registered GET-only).
 - `GET /calculate?wavelength=515` issued **during** an AST kinetic →
-  record the client timeout in seconds (expected today — `loop()` blocked
-  in `delay()`; evidence for Epic C, a fail only if the device resets,
+  record the client timeout in seconds (expected today — the main
+  `loop()` is not serviced during a kinetic wait; LVGL/touch keep running
+  via the `waitForMs()` pump; evidence for Epic C, a fail only if the
+  device resets,
   cross-ref S7-3 `H-03`).
 - Finish with a healthy `GET /status`; AP still advertising.
 
@@ -1065,8 +1077,10 @@ rule, gaps logged — never pass by default):
   files with dates, DS3231 clock on the sensor I²C bus (SDA 2/SCL 1),
   editable wavelength + >15 nm approval (S9-3/S9-4), stored standards with
   calibration date, changeable Wi‑Fi password (8+ chars).
-- **Epic C — Non-blocking job engine:** replace `delay()` kinetics with a
-  timed state machine + progress UI/cancel (HANDOFF layer 2).
+- **Epic C — Non-blocking job engine:** replace the kinetic `waitForMs()`
+  waits with a timed state machine + progress UI/cancel (HANDOFF layer 2).
+  The live analysis overlay with countdown and scatter chart is already
+  implemented; state machine/cancel remain open.
 - **Epic D — Suction/sipper:** *owner decision gate first* (sipper-only
   recommended vs. auto dispensing/mixing); then pump sizing, flow cell,
   volume/carryover tests (HANDOFF Phase 4a).
