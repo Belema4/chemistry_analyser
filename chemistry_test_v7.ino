@@ -28,6 +28,7 @@
 #include <Arduino_GFX_Library.h>
 #include <vector>
 #include <math.h>
+#include <Preferences.h>
 
 // ============================================================
 // 1. PINS — Guition ESP32-4848S040C
@@ -195,6 +196,14 @@ bool  kQCMode = false;
 int   kQCLevel = 0;
 std::vector<float> kSeries;
 
+// Editable kinetic read timing (seconds): first/second read offsets per assay.
+// Defaults: creatinine 30/120 (reads at 30 s and 2 min); co2 0/120;
+// other kinetics 0/kineticIntervalS. Persisted in Preferences namespace
+// "timing", keyed by assay key ("<key>_a" / "<key>_b"). Edited via the
+// Timing window (buildTimingScreen); both kinetic paths use these values.
+int kinT1[ASSAY_COUNT];
+int kinT2[ASSAY_COUNT];
+
 // UI
 lv_obj_t *scr_home, *scr_assay, *scr_patient, *scr_cal, *scr_result, *scr_qc,
          *scr_log, *scr_panel, *scr_report;
@@ -203,6 +212,8 @@ lv_obj_t *lbl_result_value, *lbl_result_status, *lbl_result_assay, *lbl_result_u
 lv_obj_t *lbl_cal_info, *lbl_qc_info;
 lv_obj_t *assay_list, *panel_list, *qc_list, *log_list, *report_list;
 lv_obj_t *ta_patient, *ta_qc_target, *ta_qc_sd;
+lv_obj_t *scr_timing, *ta_t1, *ta_t2, *lbl_timing_info, *kb_timing;
+int timingSel = 0;
 lv_obj_t *chart_result = nullptr;
 lv_chart_series_t *chart_ser = nullptr;
 lv_obj_t *lbl_countdown = nullptr;
@@ -603,6 +614,38 @@ void clearList(lv_obj_t* list) { lv_obj_clean(list); }
 // ============================================================
 // 9. NON-BLOCKING KINETIC + CHART
 // ============================================================
+void timingDefaults() {
+  for (int i = 0; i < ASSAY_COUNT; i++) {
+    const AssayDef& a = ASSAYS[i];
+    if (strcmp(a.key, "creatinine") == 0)    { kinT1[i] = 30; kinT2[i] = 120; }
+    else if (strcmp(a.key, "co2") == 0)      { kinT1[i] = 0;  kinT2[i] = 120; }
+    else if (strcmp(a.type, "kinetic") == 0) { kinT1[i] = 0;  kinT2[i] = a.kineticIntervalS > 0 ? a.kineticIntervalS : 60; }
+    else                                     { kinT1[i] = 0;  kinT2[i] = 60; }
+  }
+}
+void timingLoad() {
+  timingDefaults();
+  Preferences prefs;
+  if (!prefs.begin("timing", true)) return;
+  for (int i = 0; i < ASSAY_COUNT; i++) {
+    String ka = String(ASSAYS[i].key) + "_a";
+    String kb = String(ASSAYS[i].key) + "_b";
+    int t1 = prefs.getInt(ka.c_str(), kinT1[i]);
+    int t2 = prefs.getInt(kb.c_str(), kinT2[i]);
+    if (t1 >= 0 && t2 > t1 && t2 <= 600) { kinT1[i] = t1; kinT2[i] = t2; }
+  }
+  prefs.end();
+}
+void timingSaveOne(int idx) {
+  Preferences prefs;
+  if (!prefs.begin("timing", false)) return;
+  String ka = String(ASSAYS[idx].key) + "_a";
+  String kb = String(ASSAYS[idx].key) + "_b";
+  prefs.putInt(ka.c_str(), kinT1[idx]);
+  prefs.putInt(kb.c_str(), kinT2[idx]);
+  prefs.end();
+}
+
 void updateChart(float val) {
   kSeries.push_back(val);
   if (kSeries.size() > 32) kSeries.erase(kSeries.begin());
@@ -652,13 +695,7 @@ void kineticTick(lv_timer_t *t) {
     kFirstAbs = cur;
     kSeries.clear();
     updateChart(cur);
-    if (strcmp(a.key, "creatinine") == 0) {
-      kNextDeadline = kStartMs + 120000;
-    } else if (strcmp(a.key, "co2") == 0) {
-      kNextDeadline = kStartMs + 60000;
-    } else {
-      kNextDeadline = kStartMs + (a.kineticIntervalS * 1000);
-    }
+    kNextDeadline = kStartMs + (uint32_t)kinT2[kAssayIdx] * 1000;
     kState = K_WAIT2;
   } else if (kState == K_WAIT2) {
     kSecondAbs = cur;
@@ -669,7 +706,8 @@ void kineticTick(lv_timer_t *t) {
     if (strcmp(a.key, "creatinine") == 0 || strcmp(a.key, "co2") == 0) {
       result = calculateKineticRatio(kAssayIdx, deltaA);
     } else {
-      int interval = a.kineticIntervalS > 0 ? a.kineticIntervalS : 60;
+      int interval = kinT2[kAssayIdx] - kinT1[kAssayIdx];
+      if (interval <= 0) interval = 60;
       result = calculateKineticFactor(kAssayIdx, deltaA, interval);
     }
     result = sanitize(result);
@@ -715,16 +753,9 @@ void startKinetic(int idx, bool qcMode, int qcLevel) {
     lv_chart_refresh(chart_result);
   }
 
-  kFirstAbs = sanitize(readAbsorbanceAt(a.wavelength));
-  updateChart(kFirstAbs);
-
-  if (strcmp(a.key, "creatinine") == 0) {
-    kNextDeadline = kStartMs + 30000;
-  } else if (strcmp(a.key, "co2") == 0) {
-    kNextDeadline = kStartMs + 60000;
-  } else {
-    kNextDeadline = kStartMs + (a.kineticIntervalS * 1000);
-  }
+  // First timed read at kinT1[idx] seconds (0 = on first tick). The 2 s
+  // chart sampling in kineticTick still plots from t=0.
+  kNextDeadline = kStartMs + (uint32_t)kinT1[idx] * 1000;
   kState = K_WAIT1;
   if (kineticTimer) lv_timer_del(kineticTimer);
   kineticTimer = lv_timer_create(kineticTick, 500, NULL);
@@ -748,11 +779,11 @@ void performStandardCalibration() {
     cal[currentAssay].calibrated = true;
     saveCalibration();
   } else if (strcmp(a.type, "kinetic") == 0) {
-    uiDelay(30000);
-    float a30 = sanitize(readAbsorbanceAt(a.wavelength));
-    uiDelay(90000);
-    float a120 = sanitize(readAbsorbanceAt(a.wavelength));
-    cal[currentAssay].stdDeltaA = a120 - a30;
+    uiDelay((uint32_t)kinT1[currentAssay] * 1000);
+    float a1 = sanitize(readAbsorbanceAt(a.wavelength));
+    uiDelay((uint32_t)(kinT2[currentAssay] - kinT1[currentAssay]) * 1000);
+    float a2 = sanitize(readAbsorbanceAt(a.wavelength));
+    cal[currentAssay].stdDeltaA = a2 - a1;
     cal[currentAssay].stdActivity = a.stdActivity;
     cal[currentAssay].kineticFactor = a.kineticFactor;
     cal[currentAssay].calibrated = true;
@@ -766,15 +797,16 @@ float measureAssay(int idx, String& statusOut) {
     float absVal = sanitize(readAbsorbanceAt(a.wavelength));
     result = sanitize(calculateEndpoint(idx, absVal, 0));
   } else if (strcmp(a.type, "kinetic") == 0) {
-    uiDelay(30000);
-    float a30 = sanitize(readAbsorbanceAt(a.wavelength));
-    uiDelay(90000);
-    float a120 = sanitize(readAbsorbanceAt(a.wavelength));
-    float deltaA = a120 - a30;
+    uiDelay((uint32_t)kinT1[idx] * 1000);
+    float a1 = sanitize(readAbsorbanceAt(a.wavelength));
+    uiDelay((uint32_t)(kinT2[idx] - kinT1[idx]) * 1000);
+    float a2 = sanitize(readAbsorbanceAt(a.wavelength));
+    float deltaA = a2 - a1;
     if (strcmp(a.key, "creatinine") == 0 || strcmp(a.key, "co2") == 0) {
       result = calculateKineticRatio(idx, deltaA);
     } else {
-      result = calculateKineticFactor(idx, deltaA, a.kineticIntervalS);
+      int interval = kinT2[idx] - kinT1[idx];
+      result = calculateKineticFactor(idx, deltaA, interval > 0 ? interval : 60);
     }
     result = sanitize(result);
   }
@@ -871,14 +903,7 @@ void refreshQCList() {
   lv_list_add_text(qc_list, "Recent QC entries");
   for (int l = 0; l < 3; l++) {
     auto& v = qcData[currentAssay][l];
-    int start = max(0, (int)v.size() - 10);
-    for (int i = (int)v.size() - 1; i >= start; i--) {
-      auto& e = v[i];
-      float z = (e.sd > 0) ? (e.value - e.target) / e.sd : 0;
-      char buf[96];
-      snprintf(buf, sizeof(buf), "L%d: %.2f  z=%.2f  %s",
-               l + 1, e.value, z, e.pass ? "PASS" : "FAIL");
-      lv_obj_t* item = lv_list_add_btn(qc_list, NULL, buf);
+    int start = maxst_add_btn(qc_list, NULL, buf);
       if (!e.pass) {
         lv_obj_set_style_bg_color(item, lv_palette_main(LV_PALETTE_RED), 0);
         lv_obj_set_style_bg_opa(item, LV_OPA_30, 0);
@@ -1055,8 +1080,111 @@ void buildCalScreen() {
     performStandardCalibration();
     lv_label_set_text(lbl_cal_info, "Standard calibrated");
   }, 160, 70, LV_ALIGN_CENTER, 90, 20);
+  makeBtn(scr_cal, "Timing", [](lv_event_t*) {
+    timingRefreshFields();
+    showScreen(scr_timing);
+  }, 160, 60, LV_ALIGN_CENTER, 0, 115);
   makeBtn(scr_cal, "Back", [](lv_event_t*) { showScreen(scr_home); },
           120, 50, LV_ALIGN_BOTTOM_MID, 0, -10);
+}
+
+void timingRefreshFields() {
+  if (timingSel < 0 || timingSel >= ASSAY_COUNT) return;
+  char buf[96];
+  snprintf(buf, sizeof(buf), "%s: %ds / %ds", ASSAYS[timingSel].name,
+           kinT1[timingSel], kinT2[timingSel]);
+  if (lbl_timing_info) lv_label_set_text(lbl_timing_info, buf);
+  if (ta_t1) lv_textarea_set_text(ta_t1, String(kinT1[timingSel]).c_str());
+  if (ta_t2) lv_textarea_set_text(ta_t2, String(kinT2[timingSel]).c_str());
+}
+
+void buildTimingScreen() {
+  scr_timing = lv_obj_create(NULL);
+  lv_obj_t* title = lv_label_create(scr_timing);
+  lv_label_set_text(title, "Kinetic Timing");
+  lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 10);
+  lbl_timing_info = lv_label_create(scr_timing);
+  lv_obj_align(lbl_timing_info, LV_ALIGN_TOP_MID, 0, 44);
+
+  // One button per kinetic assay; assay index carried in user_data.
+  int row = 0;
+  timingSel = 0;
+  for (int i = 0; i < ASSAY_COUNT; i++) {
+    if (strcmp(ASSAYS[i].type, "kinetic") != 0) continue;
+    if (strcmp(ASSAYS[i].key, "creatinine") == 0 || row == 0) timingSel = i;
+    int bx = (row % 2 == 0) ? -115 : 115;
+    int by = -130 + (row / 2) * 56;
+    lv_obj_t* b = makeBtn(scr_timing, ASSAYS[i].name, [](lv_event_t* e) {
+      timingSel = (int)(intptr_t)lv_obj_get_user_data(lv_event_get_target(e));
+      timingRefreshFields();
+    }, 170, 46, LV_ALIGN_CENTER, bx, by);
+    lv_obj_set_user_data(b, (void*)(intptr_t)i);
+    row++;
+  }
+
+  lv_obj_t* l1 = lv_label_create(scr_timing);
+  lv_label_set_text(l1, "Read 1 (sec)");
+  lv_obj_align(l1, LV_ALIGN_CENTER, -115, 92);
+  lv_obj_t* l2 = lv_label_create(scr_timing);
+  lv_label_set_text(l2, "Read 2 (sec)");
+  lv_obj_align(l2, LV_ALIGN_CENTER, 115, 92);
+  ta_t1 = lv_textarea_create(scr_timing);
+  lv_obj_set_size(ta_t1, 170, 50);
+  lv_obj_align(ta_t1, LV_ALIGN_CENTER, -115, 128);
+  lv_textarea_set_one_line(ta_t1, true);
+  lv_textarea_set_max_length(ta_t1, 3);
+  ta_t2 = lv_textarea_create(scr_timing);
+  lv_obj_set_size(ta_t2, 170, 50);
+  lv_obj_align(ta_t2, LV_ALIGN_CENTER, 115, 128);
+  lv_textarea_set_one_line(ta_t2, true);
+  lv_textarea_set_max_length(ta_t2, 3);
+
+  makeBtn(scr_timing, "Save", [](lv_event_t*) {
+    String s1 = lv_textarea_get_text(ta_t1);
+    String s2 = lv_textarea_get_text(ta_t2);
+    auto digits = [](const String& s) {
+      if (s.length() == 0) return false;
+      for (unsigned int i = 0; i < s.length(); i++)
+        if (!isdigit((unsigned char)s[i])) return false;
+      return true;
+    };
+    if (!digits(s1) || !digits(s2)) {
+      lv_label_set_text(lbl_timing_info, "Times must be whole seconds");
+      return;
+    }
+    int t1 = s1.toInt(), t2 = s2.toInt();
+    if (t1 < 0 || t2 <= t1 || t2 > 600) {
+      lv_label_set_text(lbl_timing_info, "Need 0 <= t1 < t2 <= 600");
+      return;
+    }
+    kinT1[timingSel] = t1;
+    kinT2[timingSel] = t2;
+    timingSaveOne(timingSel);
+    timingRefreshFields();
+    lv_label_set_text(lbl_timing_info, "Saved");
+  }, 170, 56, LV_ALIGN_CENTER, 0, 190);
+  makeBtn(scr_timing, "Back", [](lv_event_t*) { showScreen(scr_cal); },
+          100, 50, LV_ALIGN_BOTTOM_LEFT, 10, -10);
+
+  // Keyboard (none exists elsewhere in v7): tap a field to attach + show.
+  kb_timing = lv_keyboard_create(scr_timing);
+  lv_obj_set_size(kb_timing, 470, 200);
+  lv_obj_align(kb_timing, LV_ALIGN_BOTTOM_MID, 0, -4);
+  lv_obj_add_flag(kb_timing, LV_OBJ_FLAG_HIDDEN);
+  auto kbShow = [](lv_event_t* e) {
+    lv_obj_t* ta = (lv_obj_t*)lv_event_get_user_data(e);
+    if (kb_timing && ta) {
+      lv_keyboard_set_textarea(kb_timing, ta);
+      lv_obj_remove_flag(kb_timing, LV_OBJ_FLAG_HIDDEN);
+    }
+  };
+  lv_obj_add_event_cb(ta_t1, kbShow, LV_EVENT_CLICKED, ta_t1);
+  lv_obj_add_event_cb(ta_t2, kbShow, LV_EVENT_CLICKED, ta_t2);
+  lv_obj_add_event_cb(kb_timing, [](lv_event_t*) {
+    lv_obj_add_flag(kb_timing, LV_OBJ_FLAG_HIDDEN);
+  }, LV_EVENT_READY, nullptr);
+
+  timingRefreshFields();
 }
 
 void buildQCScreen() {
@@ -1330,6 +1458,7 @@ void setup() {
   sdReady = initSD();
   loadCalibration();
   loadQC();
+  timingLoad();
   initSensor();
   initDisplay();
   buildHomeScreen();
@@ -1337,6 +1466,7 @@ void setup() {
   buildPatientScreen();
   buildPanelScreen();
   buildCalScreen();
+  buildTimingScreen();
   buildQCScreen();
   buildLogScreen();
   buildResultScreen();
@@ -1349,6 +1479,19 @@ void setup() {
   Serial.printf("[WiFi] AP: %s IP: %s\n", AP_SSID, WiFi.softAPIP().toString().c_str());
 
   server.on("/status",      HTTP_GET, handleStatus);
+  server.on("/calculate",   HTTP_GET, handleCalculate);
+  server.on("/setBlank",    HTTP_GET, handleSetBlank);
+  server.on("/assays",      HTTP_GET, handleAssays);
+  server.begin();
+  initBLE();
+  Serial.println("[SYSTEM] Ready");
+}
+
+void loop() {
+  server.handleClient();
+  lv_timer_handler();
+  delay(2);
+}TP_GET, handleStatus);
   server.on("/calculate",   HTTP_GET, handleCalculate);
   server.on("/setBlank",    HTTP_GET, handleSetBlank);
   server.on("/assays",      HTTP_GET, handleAssays);
