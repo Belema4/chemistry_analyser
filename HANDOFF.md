@@ -14,7 +14,8 @@ text, AS7343 raw-register map (`WAVELENGTH_RAW_INDEX`, 515 nm → `raw[8]` F4), 
 at all; no assay can give a real result until the AS7343 wiring/power is fixed (3V3, GND,
 SDA→GPIO2, SCL→GPIO1, or report the actual pins). Earlier firmware ignored `initSensor()`'s
 false return and still printed `sensor init done`, hiding this. `docs/STATUS.md` has the full
-diagnosis and next steps.
+diagnosis and next steps. **Update 2026-12-25:** owner reports the sensor is now detected on the
+Serial Monitor (wiring/power issue resolved); pasted boot trace pending — see `docs/STATUS.md`.
 The v7 candidate does not compile and was moved to `candidates/chemistry_test_v7/` (see `docs/STATUS.md`).
 v3 adds: patient age, sex, diagnosis and sample type (saved in *_v2.csv files); graph and countdown for
 endpoint tests (10 s read window) as well as kinetic; graph kept on each result until Next/Done.
